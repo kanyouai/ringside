@@ -56,7 +56,7 @@ export async function render(root, ctx) {
       ${!s.health?.ok ? html`<div class="notice danger">${icon('alert')}<div><b>Your AI agent isn't reachable.</b> Campaigns pause automatically and no AI calls are placed until it's back.
         <div class="small" style="margin-top:2px">${typeof s.health?.detail === 'string' ? s.health.detail : ''} · Health URL: ${s.env.agentHealthUrl || 'not set'}</div></div></div>` : ''}
 
-      <div class="card"><div class="card-head"><h2>Live AI calls</h2><span class="muted small">${s.live.length ? `${s.live.length} active` : 'None right now'}</span></div>
+      <div class="card"><div class="card-head"><h2>Live AI calls</h2><span class="muted small" id="live-count">${s.live.length ? `${s.live.length} active` : 'None right now'}</span></div>
         <div class="card-body" id="live">${s.live.length ? s.live.map(liveCard) : html`<p class="muted">When an AI call is running, its live transcript appears here with a <b>Take over</b> button.</p>`}</div></div>
 
       <div class="grid cols-2">
@@ -229,6 +229,8 @@ export async function render(root, ctx) {
   // ── Live updates ────────────────────────────────────
   const refreshLive = async () => {
     s.live = (await get('/calls/live')).filter((c) => c.mode === 'ai');
+    const count = $('#live-count', root);
+    if (count) count.textContent = s.live.length ? `${s.live.length} active` : 'None right now';
     if (tab === 'live') { const el = $('#live', root); if (el) { el.innerHTML = s.live.length ? html`${s.live.map(liveCard)}` : html`<p class="muted">No AI calls running.</p>`; wireLive($('#tab', root)); } }
   };
   let t1;

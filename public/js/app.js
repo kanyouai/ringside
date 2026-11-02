@@ -71,8 +71,8 @@ async function route() {
   if (!session.user) return;
   const { path, query } = parseHash();
   const match = ROUTES.find(([re]) => re.test(path));
-  cleanups.forEach((fn) => { try { fn(); } catch { /* ignore */ } });
-  cleanups = [];
+  runCleanups();
+  document.querySelectorAll('.overlay').forEach((o) => o.remove()); // drawers/modals belong to the page we're leaving
   const page = $('#page');
   renderShellBits();
   if (!match) { page.innerHTML = html`<div class="page"><div class="empty"><h3>Page not found</h3><a class="btn" href="#/">Go to dashboard</a></div></div>`; return; }
@@ -212,7 +212,18 @@ async function logout() {
   location.hash = '#/';
   location.reload();
 }
-window.addEventListener('kd:logout', () => { if (session.user) { session.user = null; es?.close(); renderLogin('Your session ended. Please sign in again.'); } });
+function runCleanups() {
+  cleanups.forEach((fn) => { try { fn(); } catch { /* ignore */ } });
+  cleanups = [];
+}
+
+window.addEventListener('kd:logout', () => {
+  if (!session.user) return;
+  session.user = null;
+  es?.close();
+  runCleanups();
+  renderLogin('Your session ended. Please sign in again.');
+});
 
 function start() {
   shell();
