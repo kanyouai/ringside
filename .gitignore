@@ -12,3 +12,4 @@ caddy_config/
 .dashboard/
 *.log
 .DS_Store
+.playwright-mcp/

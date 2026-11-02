@@ -55,7 +55,8 @@ export function createApp() {
 
   // Frontend (no build step).
   app.get('/vendor/twilio.min.js', (req, res) => res.sendFile(path.join(root, 'node_modules/@twilio/voice-sdk/dist/twilio.min.js')));
-  app.use(express.static(path.join(root, 'public'), { index: 'index.html', maxAge: '1h' }));
+  // No build step means no hashed filenames: revalidate with ETags so updates show up immediately.
+  app.use(express.static(path.join(root, 'public'), { index: 'index.html', maxAge: 0 }));
 
   app.use((err, req, res, _next) => {
     const status = err.status || err.statusCode || 500;

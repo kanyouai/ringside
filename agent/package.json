@@ -1,0 +1,20 @@
+{
+  "name": "kanyou-agent",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Reference voice AI agent for Kanyou Dialer (Twilio Media Streams).",
+  "type": "module",
+  "main": "src/index.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test"
+  },
+  "license": "UNLICENSED",
+  "dependencies": {
+    "dotenv": "^18.0.9",
+    "ws": "^8.22.1"
+  }
+}

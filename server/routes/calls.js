@@ -101,7 +101,7 @@ router.post('/calls/test-ai', async (req, res) => {
   res.json(out);
 });
 
-router.get('/agent/health', async (req, res) => {
+router.get('/agent-status', async (req, res) => {
   const h = await agentHealth({ maxAgeMs: 0 });
   res.json({ ...h, mode: getSetting('agent_mode') || config.agent.mode });
 });
