@@ -33,7 +33,7 @@ kanyou-dialer/
 You need:
 - A Linux VPS (Ubuntu 22.04/24.04, 2 GB RAM is plenty) with a public IP, e.g. `195.35.25.139`.
 - A **Twilio** account with a UK mobile number (and its approved regulatory bundle).
-- Keys for the AI agent: **Deepgram** (speech-to-text), an **LLM** (e.g. OpenRouter), **ElevenLabs** or **Cartesia** (voice).
+- Keys for the AI agent: **Deepgram** (speech-to-text), **OpenRouter** (the LLM — one key covers OpenAI and Anthropic models), **ElevenLabs** or **Cartesia** (voice).
 
 ### Step 1 — Pick your web addresses
 
@@ -151,7 +151,8 @@ STT_PROVIDER=deepgram
 STT_API_KEY=<deepgram key>
 LLM_BASE_URL=https://openrouter.ai/api/v1
 LLM_API_KEY=<openrouter key>
-LLM_MODEL=openai/gpt-4o-mini
+LLM_MODEL=openai/gpt-6-luna
+LLM_FALLBACK_MODELS=anthropic/claude-haiku-5.5
 TTS_PROVIDER=elevenlabs
 TTS_API_KEY=<elevenlabs key>
 TTS_VOICE_ID=<a British voice id from your ElevenLabs voice library>

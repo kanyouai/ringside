@@ -258,7 +258,7 @@ These are also in the default prompt. Keep them if you write your own agent:
 | Part | Default | Swap with `.env` |
 |---|---|---|
 | Speech-to-text | Deepgram streaming (`nova-3`, μ-law in directly) | `STT_PROVIDER=whisper` + `WHISPER_URL=http://whisper:8000/v1` (any OpenAI-compatible transcription server) |
-| LLM | any OpenAI-compatible endpoint | `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` (OpenRouter, Kimi, vLLM, Ollama…) |
+| LLM | OpenRouter: `openai/gpt-6-luna`, falling back to `anthropic/claude-haiku-5.5` if it errors (both $0.10/$0.50 per 1M tokens, reasoning off) | `LLM_MODEL`, `LLM_FALLBACK_MODELS`, `LLM_REASONING_EFFORT`; any OpenAI-compatible `LLM_BASE_URL` works (Kimi, vLLM, Ollama…) |
 | Text-to-speech | ElevenLabs (`ulaw_8000` stream) | `TTS_PROVIDER=cartesia`, `piper` (`TTS_URL`, WAV), or `kokoro` (`TTS_URL=http://kokoro:8880/v1`) |
 
 What it does on every call:

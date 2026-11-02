@@ -16,7 +16,7 @@ export function createAgentServer({ log = console } = {}) {
       res.writeHead(problems.length ? 503 : 200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({
         ok: !problems.length, problems, activeCalls: sessions.size,
-        providers: { stt: sttName(), llm: config.llm.model, tts: ttsName() },
+        providers: { stt: sttName(), llm: [config.llm.model, ...config.llm.fallbackModels].join(' → '), tts: ttsName() },
         latencyMs: { turns: sorted.length, p50: pct(0.5), p90: pct(0.9) },
       }));
       return;

@@ -5,7 +5,43 @@ import { mockStream, mockComplete } from './mock.js';
 
 const isMock = () => config.llm.baseUrl === 'mock';
 
-async function post(body, signal) {
+const isOpenRouter = () => config.llm.baseUrl.includes('openrouter.ai');
+
+/** Primary model first, then fallbacks, without duplicates. */
+export function modelChain(model) {
+  return [...new Set([model || config.llm.model, ...config.llm.fallbackModels])];
+}
+
+function reasoningField() {
+  const effort = config.llm.reasoningEffort;
+  if (!effort || effort === 'off') return {};
+  // Other OpenAI-compatible servers may reject unknown fields, so only send it to
+  // OpenRouter unless LLM_REASONING_EFFORT was set explicitly.
+  return isOpenRouter() || config.llm.reasoningExplicit ? { reasoning: { effort } } : {};
+}
+
+/**
+ * POST to the first model in the chain that answers. Falls through to the next
+ * model on HTTP errors or network failures (never after streaming has started).
+ */
+async function postWithFallback(body, signal, model) {
+  let lastErr;
+  for (const m of modelChain(model)) {
+    try {
+      return await postOnce({ ...body, model: m, ...reasoningField() }, signal);
+    } catch (e) {
+      if (e.name === 'AbortError' || signal?.aborted) throw e;
+      if (e.status === 400 && /reason/i.test(e.message) && reasoningField().reasoning) {
+        try { return await postOnce({ ...body, model: m }, signal); } catch (e2) { lastErr = e2; continue; }
+      }
+      lastErr = e;
+      console.warn(`[llm] ${m} failed (${e.message.slice(0, 120)}) — trying next model`);
+    }
+  }
+  throw lastErr;
+}
+
+async function postOnce(body, signal) {
   const res = await fetch(`${config.llm.baseUrl}/chat/completions`, {
     method: 'POST',
     signal,
@@ -17,18 +53,18 @@ async function post(body, signal) {
     },
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(`LLM HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  if (!res.ok) throw Object.assign(new Error(`LLM HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`), { status: res.status });
   return res;
 }
 
 /** Stream a chat completion. usage: { in, out } is filled in when the stream ends. */
 export async function* streamChat({ messages, tools, model, signal, usage = {} }) {
   if (isMock()) { yield* mockStream(messages, tools); return; }
-  const res = await post({
-    model: model || config.llm.model, messages, tools: tools?.length ? tools : undefined,
+  const res = await postWithFallback({
+    messages, tools: tools?.length ? tools : undefined,
     temperature: config.llm.temperature, max_tokens: config.llm.maxTokens,
     stream: true, stream_options: { include_usage: true },
-  }, signal);
+  }, signal, model);
 
   const calls = new Map(); // index -> { id, name, args }
   const decoder = new TextDecoder();
@@ -67,10 +103,10 @@ export async function* streamChat({ messages, tools, model, signal, usage = {} }
 /** Non-streaming completion, used for the end-of-call summary (JSON mode where supported). */
 export async function complete({ messages, model, json = false }) {
   if (isMock()) return mockComplete(messages);
-  const res = await post({
-    model: model || config.llm.model, messages, temperature: 0.1, max_tokens: 500,
+  const res = await postWithFallback({
+    messages, temperature: 0.1, max_tokens: 500,
     ...(json ? { response_format: { type: 'json_object' } } : {}),
-  });
+  }, undefined, model);
   const data = await res.json();
   return { text: data.choices?.[0]?.message?.content || '', usage: { in: data.usage?.prompt_tokens || 0, out: data.usage?.completion_tokens || 0 } };
 }

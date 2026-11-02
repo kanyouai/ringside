@@ -5,5 +5,5 @@ import { ttsName } from './tts/index.js';
 
 if (!config.sharedSecret) console.warn('[agent] AI_AGENT_SHARED_SECRET is not set — every stream will be rejected.');
 createAgentServer().listen(config.port, () => {
-  console.log(`Kanyou agent listening on :${config.port} — STT ${sttName()}, LLM ${config.llm.model}, TTS ${ttsName()}`);
+  console.log(`Kanyou agent listening on :${config.port} — STT ${sttName()}, LLM ${[config.llm.model, ...config.llm.fallbackModels].join(' → ')}, TTS ${ttsName()}`);
 });

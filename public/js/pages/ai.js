@@ -4,6 +4,13 @@ import { duration, fmtDateTime, UK } from '../time.js';
 import { initPhone, phone } from '../phone.js';
 
 const DAYS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
+// Cheap OpenRouter models with tool calling (prices per 1M tokens in / out, Nov 2026).
+const LLM_MODELS = [
+  { id: 'openai/gpt-6-luna', label: 'OpenAI GPT-6 Luna', price: '$0.10 / $0.50' },
+  { id: 'anthropic/claude-haiku-5.5', label: 'Anthropic Claude Haiku 5.5', price: '$0.10 / $0.50' },
+  { id: 'openai/gpt-4.1-nano', label: 'OpenAI GPT-4.1 nano', price: '$0.10 / $0.40' },
+  { id: 'openai/gpt-4o-mini', label: 'OpenAI GPT-4o mini', price: '$0.15 / $0.60' },
+];
 let tab = 'live';
 
 // Live transcript lines per call, kept across re-renders.
@@ -206,7 +213,11 @@ export async function render(root, ctx) {
       <div class="card"><div class="card-head"><h2>Voice, model & limits</h2></div><div class="card-body">
         <div class="form-grid">
           <label class="field">Voice ID<span class="hint">Blank = TTS_VOICE_ID from .env</span><input name="agent_voice" value="${st.agent_voice}"></label>
-          <label class="field">LLM model<span class="hint">Blank = LLM_MODEL from .env</span><input name="agent_model" value="${st.agent_model}"></label>
+          <label class="field">LLM model (OpenRouter)<span class="hint">Blank = LLM_MODEL from .env. If it fails, the agent falls back to LLM_FALLBACK_MODELS.</span>
+            <select name="agent_model">
+              ${[['', 'Use .env (default: GPT-6 Luna → Claude Haiku 5.5)'], ...LLM_MODELS.map((m) => [m.id, `${m.label} · ${m.price}`])].map(([v, l]) => html`<option value="${v}" ${st.agent_model === v ? 'selected' : ''}>${l}</option>`)}
+              ${st.agent_model && !LLM_MODELS.some((m) => m.id === st.agent_model) ? html`<option value="${st.agent_model}" selected>${st.agent_model}</option>` : ''}
+            </select></label>
           <label class="field">Max call length (seconds)<input name="agent_max_seconds" type="number" min="30" max="900" value="${st.agent_max_seconds}"></label>
           <label class="field">Answering machine<select name="voicemail_action">
             <option value="hangup" ${st.voicemail_action === 'hangup' ? 'selected' : ''}>Hang up and log voicemail</option>
