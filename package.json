@@ -1,0 +1,33 @@
+{
+  "name": "kanyou-dialer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Self-hosted outbound dialer: human browser calls + your own AI voice agent, on Twilio.",
+  "type": "module",
+  "main": "server/index.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "seed": "node server/seed.js",
+    "test": "node --test test/"
+  },
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@twilio/voice-sdk": "^2.18.5",
+    "bcryptjs": "^3.0.3",
+    "better-sqlite3": "^12.11.1",
+    "dotenv": "^18.0.9",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.2",
+    "express-session": "^1.19.0",
+    "helmet": "^8.3.0",
+    "libphonenumber-js": "^1.13.15",
+    "multer": "^2.5.0",
+    "papaparse": "^5.7.0",
+    "twilio": "^6.2.0",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
+  }
+}

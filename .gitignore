@@ -1,0 +1,14 @@
+node_modules/
+.env
+.env.*
+!.env.example
+data/*
+!data/.gitkeep
+!data/recordings/
+data/recordings/*
+!data/recordings/.gitkeep
+caddy_data/
+caddy_config/
+.dashboard/
+*.log
+.DS_Store
