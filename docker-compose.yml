@@ -1,0 +1,46 @@
+# Kanyou Dialer: app + your AI agent + Caddy (automatic HTTPS).
+#   docker compose up -d --build
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATA_DIR: /data
+      NODE_ENV: production
+    volumes:
+      - ./data:/data            # dialer.db + recordings/ + backups/ live here
+    expose:
+      - "3000"
+
+  agent:
+    build: ./agent
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      AGENT_PORT: 8080
+      DIALER_URL: http://app:3000   # the agent reaches the dialer over the internal network
+    expose:
+      - "8080"
+    depends_on:
+      - app
+
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    env_file: .env                  # APP_DOMAIN, AGENT_DOMAIN, ACME_EMAIL
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+      - agent
+
+volumes:
+  caddy_data:
+  caddy_config:

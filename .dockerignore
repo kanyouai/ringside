@@ -1,0 +1,12 @@
+node_modules
+agent
+data
+test
+scripts
+.env
+.env.*
+.git
+.dashboard
+.playwright-mcp
+*.md
+sample_leads.csv
