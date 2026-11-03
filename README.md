@@ -71,9 +71,15 @@ ufw allow OpenSSH && ufw allow 80/tcp && ufw allow 443/tcp && ufw allow 443/udp 
 ss -ltnp | grep -E ':(80|443)\s'
 ```
 
-> If something already uses port 80/443 (for example nginx or another site), either stop it or
-> put the dialer behind that proxy instead of Caddy: proxy `APP_DOMAIN` → `127.0.0.1:3000` and
-> `AGENT_DOMAIN` → `127.0.0.1:8080` with WebSocket upgrades enabled, and remove the `caddy` service.
+> **Server already runs Coolify (Traefik on 80/443)?** Don't stop it. Use
+> `docker-compose.traefik.yml` instead of `docker-compose.yml` in Step 6:
+> `docker compose -f docker-compose.traefik.yml up -d --build`. It skips Caddy, joins the `coolify`
+> network, and lets the existing Traefik serve `APP_DOMAIN` / `AGENT_DOMAIN` with Let's Encrypt.
+> Set `AI_AGENT_HEALTH_URL=http://kanyou-agent:8080/health` in that case.
+>
+> If something else uses port 80/443 (for example nginx), either stop it or put the dialer behind
+> that proxy instead of Caddy: proxy `APP_DOMAIN` → `127.0.0.1:3000` and `AGENT_DOMAIN` →
+> `127.0.0.1:8080` with WebSocket upgrades enabled, and remove the `caddy` service.
 >
 > Hostinger also has a firewall in its panel (**VPS → Firewall rules**). Allow TCP 80 and 443 there too.
 
@@ -114,7 +120,12 @@ In the [Twilio Console](https://console.twilio.com):
 6. **Geo permissions**: *Voice → Settings → Geo permissions*. Enable **United Kingdom**, plus
    **Malaysia** if your own test number is Malaysian.
 
-### Step 5 — Fill in `.env`
+### Step 5 — Fill in `.env` (the basics only)
+
+Only the domain, admin login and two random secrets have to be in `.env`. **Every API key (Twilio,
+OpenRouter, Deepgram, ElevenLabs) can instead be pasted into the app under Settings → API keys** after
+you log in. They are encrypted on your server, and each has a Test button.
+
 
 ```bash
 cd /opt/kanyou-dialer
