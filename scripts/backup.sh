@@ -6,7 +6,7 @@ set -e
 cd "$(dirname "$0")/.."
 STAMP=$(date +%F)
 mkdir -p backups
-docker compose exec -T app node server/backup.js
+docker exec kanyou-app node server/backup.js
 tar -czf "backups/kanyou-$STAMP.tar.gz" -C data backups/dialer-latest.db recordings
 find backups -name 'kanyou-*.tar.gz' -mtime +14 -delete
 echo "$(date -Iseconds) backup ok: backups/kanyou-$STAMP.tar.gz"

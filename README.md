@@ -155,7 +155,7 @@ TWILIO_CALLER_ID=+447…
 
 AI_AGENT_MODE=stream
 AI_AGENT_WS_URL=wss://agent.195-35-25-139.sslip.io/twilio-stream
-AI_AGENT_HEALTH_URL=http://agent:8080/health
+AI_AGENT_HEALTH_URL=http://kanyou-agent:8080/health
 AI_AGENT_SHARED_SECRET=<openssl output 2>
 
 STT_PROVIDER=deepgram
@@ -169,7 +169,7 @@ TTS_API_KEY=<elevenlabs key>
 TTS_VOICE_ID=<a British voice id from your ElevenLabs voice library>
 ```
 
-`AI_AGENT_HEALTH_URL=http://agent:8080/health` uses Docker's internal network, which is faster and
+`AI_AGENT_HEALTH_URL=http://kanyou-agent:8080/health` uses Docker's internal network, which is faster and
 doesn't depend on DNS. Use `https://<AGENT_DOMAIN>/health` if your agent runs somewhere else.
 
 ### Step 6 — Start it

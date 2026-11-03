@@ -1,5 +1,5 @@
 // Consistent online backup of the SQLite database (safe while the app runs).
-//   docker compose exec -T app node server/backup.js
+//   docker compose exec -T app node server/backup.js   (or: docker exec kanyou-app node server/backup.js)
 import path from 'node:path';
 import fs from 'node:fs';
 import { db } from './db.js';
