@@ -1,6 +1,6 @@
 // Signed client for the Kanyou Dialer agent API (see AGENT_API.md).
 import crypto from 'node:crypto';
-import { config } from './config.js';
+import { config, setRemoteConfig } from './config.js';
 
 export function sign(method, path, body) {
   const ts = Math.floor(Date.now() / 1000);
@@ -22,6 +22,7 @@ async function call(method, path, payload) {
 }
 
 export const dialer = {
+  config: () => call('GET', '/api/agent/config'),
   context: (callId) => call('GET', `/api/agent/lead/${callId}`),
   event: (callId, type, extra = {}) => call('POST', '/api/agent/event', { callId, type, ...extra }).catch((e) => console.warn(`[dialer] event failed: ${e.message}`)),
   result: (payload) => call('POST', '/api/agent/result', payload),
@@ -29,6 +30,21 @@ export const dialer = {
   transfer: (callId) => call('POST', '/api/agent/actions/transfer', { callId }),
   hangup: (callId) => call('POST', '/api/agent/actions/hangup', { callId }),
 };
+
+let lastRefresh = 0;
+/**
+ * Pull provider keys/models saved in the dialer's Settings → API keys.
+ * Cached for `maxAgeMs`; if the dialer can't be reached, the last values (or .env) stay in use.
+ */
+export async function refreshRemoteConfig({ maxAgeMs = 10_000 } = {}) {
+  if (Date.now() - lastRefresh < maxAgeMs) return;
+  try {
+    setRemoteConfig(await dialer.config());
+    lastRefresh = Date.now();
+  } catch (e) {
+    console.warn(`[agent] could not load settings from the dialer (${e.message}) — using cached/.env values`);
+  }
+}
 
 /** Verify the stream token the dialer put in the <Stream> parameters. */
 export function verifyStreamToken(callId, token) {

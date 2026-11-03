@@ -3,38 +3,47 @@ import 'dotenv/config';
 const env = process.env;
 const num = (v, d) => (v === undefined || v === '' ? d : Number(v));
 
+// Provider keys and models edited in the dialer (Settings → API keys) arrive here
+// via refreshRemoteConfig() in dialer.js. They win over this service's own .env.
+const remote = {};
+export function setRemoteConfig(values) {
+  for (const k of Object.keys(remote)) delete remote[k];
+  Object.assign(remote, values);
+}
+const val = (key, fallback = '') => remote[key] || env[key] || fallback;
+
 export const config = {
   port: num(env.AGENT_PORT || env.PORT, 8080),
   dialerUrl: (env.DIALER_URL || 'http://localhost:3000').replace(/\/$/, ''),
   sharedSecret: env.AI_AGENT_SHARED_SECRET || '',
 
   stt: {
-    provider: env.STT_PROVIDER || 'deepgram',
-    apiKey: env.STT_API_KEY || '',
-    model: env.STT_MODEL || 'nova-3',
+    get provider() { return val('STT_PROVIDER', 'deepgram'); },
+    get apiKey() { return val('STT_API_KEY'); },
+    get model() { return val('STT_MODEL', 'nova-3'); },
     language: env.STT_LANGUAGE || 'en-GB',
-    whisperUrl: (env.WHISPER_URL || '').replace(/\/$/, ''),
+    get whisperUrl() { return val('WHISPER_URL').replace(/\/$/, ''); },
     whisperModel: env.WHISPER_MODEL || 'whisper-1',
   },
   llm: {
-    baseUrl: (env.LLM_BASE_URL || 'https://openrouter.ai/api/v1').replace(/\/$/, ''),
-    apiKey: env.LLM_API_KEY || '',
+    get baseUrl() { return val('LLM_BASE_URL', 'https://openrouter.ai/api/v1').replace(/\/$/, ''); },
+    get apiKey() { return val('LLM_API_KEY'); },
     // Cheap, fast defaults on OpenRouter: OpenAI first, Anthropic if OpenAI fails.
-    model: env.LLM_MODEL || 'openai/gpt-6-luna',
-    fallbackModels: (env.LLM_FALLBACK_MODELS ?? 'anthropic/claude-haiku-5.5').split(',').map((s) => s.trim()).filter(Boolean),
+    get model() { return val('LLM_MODEL', 'openai/gpt-6-luna'); },
+    get fallbackModels() { return val('LLM_FALLBACK_MODELS', 'anthropic/claude-haiku-5.5').split(',').map((s) => s.trim()).filter(Boolean); },
     // Thinking adds seconds of silence on a phone call, so it's off by default.
     // Sent as OpenRouter's `reasoning.effort` (none | low | medium | high); "off" = don't send the field.
-    reasoningEffort: env.LLM_REASONING_EFFORT || 'none',
-    reasoningExplicit: Boolean(env.LLM_REASONING_EFFORT),
+    get reasoningEffort() { return val('LLM_REASONING_EFFORT', 'none'); },
+    get reasoningExplicit() { return Boolean(remote.LLM_REASONING_EFFORT || env.LLM_REASONING_EFFORT); },
     temperature: num(env.LLM_TEMPERATURE, 0.6),
     maxTokens: num(env.LLM_MAX_TOKENS, 220),
   },
   tts: {
-    provider: env.TTS_PROVIDER || 'elevenlabs',
-    apiKey: env.TTS_API_KEY || '',
-    voiceId: env.TTS_VOICE_ID || '',
-    model: env.TTS_MODEL || '',
-    url: (env.TTS_URL || '').replace(/\/$/, ''),
+    get provider() { return val('TTS_PROVIDER', 'elevenlabs'); },
+    get apiKey() { return val('TTS_API_KEY'); },
+    get voiceId() { return val('TTS_VOICE_ID'); },
+    get model() { return val('TTS_MODEL'); },
+    get url() { return val('TTS_URL').replace(/\/$/, ''); },
   },
 
   // Turn-taking

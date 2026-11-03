@@ -3,7 +3,7 @@ import { config } from './config.js';
 import { createStt, sttName } from './stt/index.js';
 import { streamChat, complete } from './llm/openai.js';
 import { tts } from './tts/index.js';
-import { dialer, verifyStreamToken } from './dialer.js';
+import { dialer, verifyStreamToken, refreshRemoteConfig } from './dialer.js';
 
 export const sessions = new Map(); // callId -> CallSession
 export const latencies = []; // recent reply latencies (ms), for /health
@@ -78,6 +78,7 @@ export class CallSession {
     }
     sessions.set(this.callId, this);
     this.startedAt = Date.now();
+    await refreshRemoteConfig(); // pick up keys/models edited in the dialer
     this.ctx = await dialer.context(this.callId);
     const s = this.ctx.settings;
     this.voice = s.voice || undefined;

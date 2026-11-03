@@ -60,7 +60,7 @@ export async function render(root, ctx) {
     const lead = s.detail?.lead;
     if (!lead || isLive()) return;
     if (phone.status === 'offline' || phone.status === 'error') {
-      return toastError(new Error(phone.error || 'Phone is offline. Check the Twilio settings in .env.'));
+      return toastError(new Error(phone.error || 'Phone is offline. Add your Twilio keys in Settings → API keys.'));
     }
     try {
       const r = await post('/calls/human', { leadId: lead.id, override });

@@ -32,8 +32,6 @@ const healthServer = http.createServer((req, res) => {
 await new Promise((r) => healthServer.listen(0, r));
 process.env.AI_AGENT_HEALTH_URL = `http://127.0.0.1:${healthServer.address().port}/health`;
 healthServer.unref();
-// Test files may have loaded config.js already (sibling static imports), so set it directly too.
-(await import('../server/config.js')).config.agent.healthUrl = process.env.AI_AGENT_HEALTH_URL;
 
 const { createApp } = await import('../server/app.js');
 const { ensureAdmin } = await import('../server/users.js');

@@ -195,7 +195,7 @@ export async function render(root, ctx) {
       <div class="card"><div class="card-head"><h2>Connection</h2></div><div class="card-body">
         <div class="form-grid">
           <label class="field">Connection mode<select name="agent_mode">
-            <option value="" ${!st.agent_mode ? 'selected' : ''}>Use .env (${s.env.agentMode})</option>
+            <option value="" ${!st.agent_mode ? 'selected' : ''}>Use API keys setting (${s.env.agentMode})</option>
             <option value="stream" ${st.agent_mode === 'stream' ? 'selected' : ''}>Media Streams (WebSocket)</option>
             <option value="sip" ${st.agent_mode === 'sip' ? 'selected' : ''}>SIP</option></select></label>
           <div class="field">Endpoints <span class="hint mono">${s.env.agentWsUrl || '—'}<br>${s.env.agentSipUri || 'SIP URI not set'}</span></div>
@@ -212,10 +212,10 @@ export async function render(root, ctx) {
 
       <div class="card"><div class="card-head"><h2>Voice, model & limits</h2></div><div class="card-body">
         <div class="form-grid">
-          <label class="field">Voice ID<span class="hint">Blank = TTS_VOICE_ID from .env</span><input name="agent_voice" value="${st.agent_voice}"></label>
-          <label class="field">LLM model (OpenRouter)<span class="hint">Blank = LLM_MODEL from .env. If it fails, the agent falls back to LLM_FALLBACK_MODELS.</span>
+          <label class="field">Voice ID<span class="hint">Blank = Voice ID from Settings → API keys</span><input name="agent_voice" value="${st.agent_voice}"></label>
+          <label class="field">LLM model (OpenRouter)<span class="hint">Blank = main model from Settings → API keys. If it fails, the fallback model takes over.</span>
             <select name="agent_model">
-              ${[['', 'Use .env (default: GPT-6 Luna → Claude Haiku 5.5)'], ...LLM_MODELS.map((m) => [m.id, `${m.label} · ${m.price}`])].map(([v, l]) => html`<option value="${v}" ${st.agent_model === v ? 'selected' : ''}>${l}</option>`)}
+              ${[['', 'Use default from API keys (GPT-6 Luna → Claude Haiku 5.5)'], ...LLM_MODELS.map((m) => [m.id, `${m.label} · ${m.price}`])].map(([v, l]) => html`<option value="${v}" ${st.agent_model === v ? 'selected' : ''}>${l}</option>`)}
               ${st.agent_model && !LLM_MODELS.some((m) => m.id === st.agent_model) ? html`<option value="${st.agent_model}" selected>${st.agent_model}</option>` : ''}
             </select></label>
           <label class="field">Max call length (seconds)<input name="agent_max_seconds" type="number" min="30" max="900" value="${st.agent_max_seconds}"></label>

@@ -1,17 +1,24 @@
 import twilio from 'twilio';
 import { config, twilioConfigured } from './config.js';
+import './secrets.js'; // keys edited in Settings → API keys take precedence over .env
 
 let client = null;
+let clientFor = '';
+let injected = false;
 
-/** Twilio REST client. Tests swap it with setTwilioClient(). */
+/** Twilio REST client, rebuilt when the credentials change. Tests swap it with setTwilioClient(). */
 export function tw() {
-  if (client) return client;
-  if (!twilioConfigured()) throw new Error('Twilio is not configured. Fill in TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN.');
-  client = twilio(config.twilio.accountSid, config.twilio.authToken);
+  if (injected) return client;
+  if (!twilioConfigured()) throw new Error('Twilio is not configured. Add your Account SID and Auth token in Settings → API keys.');
+  const key = `${config.twilio.accountSid}:${config.twilio.authToken}`;
+  if (!client || clientFor !== key) {
+    client = twilio(config.twilio.accountSid, config.twilio.authToken);
+    clientFor = key;
+  }
   return client;
 }
 
-export function setTwilioClient(c) { client = c; }
+export function setTwilioClient(c) { client = c; injected = true; }
 
 export const identityFor = (userId) => `user_${userId}`;
 

@@ -7,6 +7,12 @@ const env = process.env;
 const dataDir = path.resolve(env.DATA_DIR || './data');
 fs.mkdirSync(path.join(dataDir, 'recordings'), { recursive: true });
 
+// Integration keys can be edited in the app (server/secrets.js registers itself here).
+// Until then — and for anything not saved in the app — values come from .env.
+let resolve = (key) => env[key] || '';
+export function setSecretResolver(fn) { resolve = fn; }
+const secret = (key, fallback = '') => resolve(key) || fallback;
+
 export const config = {
   port: Number(env.PORT || 3000),
   appUrl: (env.APP_URL || 'http://localhost:3000').replace(/\/$/, ''),
@@ -20,29 +26,29 @@ export const config = {
   sessionSecret: env.SESSION_SECRET || '',
 
   twilio: {
-    accountSid: env.TWILIO_ACCOUNT_SID || '',
-    authToken: env.TWILIO_AUTH_TOKEN || '',
-    apiKeySid: env.TWILIO_API_KEY_SID || '',
-    apiKeySecret: env.TWILIO_API_KEY_SECRET || '',
-    twimlAppSid: env.TWILIO_TWIML_APP_SID || '',
-    callerId: env.TWILIO_CALLER_ID || '',
+    get accountSid() { return secret('TWILIO_ACCOUNT_SID'); },
+    get authToken() { return secret('TWILIO_AUTH_TOKEN'); },
+    get apiKeySid() { return secret('TWILIO_API_KEY_SID'); },
+    get apiKeySecret() { return secret('TWILIO_API_KEY_SECRET'); },
+    get twimlAppSid() { return secret('TWILIO_TWIML_APP_SID'); },
+    get callerId() { return secret('TWILIO_CALLER_ID'); },
     validateSignature: env.TWILIO_VALIDATE_SIGNATURE !== 'false',
   },
 
   agent: {
-    mode: env.AI_AGENT_MODE || 'stream',
-    wsUrl: env.AI_AGENT_WS_URL || '',
-    sipUri: env.AI_AGENT_SIP_URI || '',
-    healthUrl: env.AI_AGENT_HEALTH_URL || '',
+    get mode() { return secret('AI_AGENT_MODE', 'stream'); },
+    get wsUrl() { return secret('AI_AGENT_WS_URL'); },
+    get sipUri() { return secret('AI_AGENT_SIP_URI'); },
+    get healthUrl() { return secret('AI_AGENT_HEALTH_URL'); },
     sharedSecret: env.AI_AGENT_SHARED_SECRET || '',
   },
 
   tps: {
     provider: env.TPS_PROVIDER || 'stub',
-    apiKey: env.TPS_API_KEY || '',
+    get apiKey() { return secret('TPS_API_KEY'); },
   },
 
-  transcribeApiKey: env.TRANSCRIBE_API_KEY || '',
+  get transcribeApiKey() { return secret('TRANSCRIBE_API_KEY'); },
   defaultTimezone: env.DEFAULT_TIMEZONE || 'Europe/London',
   myTimezone: env.MY_TIMEZONE || 'Asia/Kuala_Lumpur',
 };

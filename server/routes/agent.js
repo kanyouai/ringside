@@ -3,6 +3,7 @@ import express from 'express';
 import { update } from '../db.js';
 import { getSetting } from '../settings.js';
 import { verifyAgent } from '../agentLink.js';
+import { agentConfig } from '../secrets.js';
 import { broadcast } from '../events.js';
 import {
   getCall, leadForCall, applyAgentResult, sendSms, transferToHuman, hangupCall, fillTemplate,
@@ -57,7 +58,10 @@ router.get('/lead/:callId', (req, res) => {
   });
 });
 
-const EVENT_TYPES = ['transcript_partial', 'transcript_final', 'tool_call', 'hangup_requested', 'status', 'latency'];
+// Provider keys and models saved in Settings → API keys (LLM, speech-to-text, voice).
+router.get('/config', (req, res) => res.json(agentConfig()));
+
+const EVENT_TYPES =['transcript_partial', 'transcript_final', 'tool_call', 'hangup_requested', 'status', 'latency'];
 
 router.post('/event', (req, res) => {
   const call = callOr404(req, res);

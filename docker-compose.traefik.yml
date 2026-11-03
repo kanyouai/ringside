@@ -1,0 +1,58 @@
+# Kanyou Dialer for a VPS that already runs Coolify (its Traefik owns ports 80/443).
+# No Caddy: the app and agent join Coolify's "coolify" network and Traefik routes
+# APP_DOMAIN / AGENT_DOMAIN to them with automatic Let's Encrypt certificates.
+#
+#   docker compose -f docker-compose.traefik.yml up -d --build
+name: kanyou
+
+services:
+  kanyou-app:
+    build: .
+    container_name: kanyou-app
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATA_DIR: /data
+      NODE_ENV: production
+    volumes:
+      - ./data:/data
+    networks: [kanyou, coolify]
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=coolify
+      - traefik.http.middlewares.kanyou-https.redirectscheme.scheme=https
+      - traefik.http.routers.kanyou-dialer-http.entrypoints=http
+      - traefik.http.routers.kanyou-dialer-http.rule=Host(`${APP_DOMAIN}`)
+      - traefik.http.routers.kanyou-dialer-http.middlewares=kanyou-https
+      - traefik.http.routers.kanyou-dialer.entrypoints=https
+      - traefik.http.routers.kanyou-dialer.rule=Host(`${APP_DOMAIN}`)
+      - traefik.http.routers.kanyou-dialer.tls=true
+      - traefik.http.routers.kanyou-dialer.tls.certresolver=letsencrypt
+      - traefik.http.services.kanyou-dialer.loadbalancer.server.port=3000
+
+  kanyou-agent:
+    build: ./agent
+    container_name: kanyou-agent
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      AGENT_PORT: 8080
+      DIALER_URL: http://kanyou-app:3000
+    networks: [kanyou, coolify]
+    depends_on: [kanyou-app]
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=coolify
+      - traefik.http.routers.kanyou-agent-http.entrypoints=http
+      - traefik.http.routers.kanyou-agent-http.rule=Host(`${AGENT_DOMAIN}`)
+      - traefik.http.routers.kanyou-agent-http.middlewares=kanyou-https
+      - traefik.http.routers.kanyou-agent.entrypoints=https
+      - traefik.http.routers.kanyou-agent.rule=Host(`${AGENT_DOMAIN}`)
+      - traefik.http.routers.kanyou-agent.tls=true
+      - traefik.http.routers.kanyou-agent.tls.certresolver=letsencrypt
+      - traefik.http.services.kanyou-agent.loadbalancer.server.port=8080
+
+networks:
+  kanyou: {}
+  coolify:
+    external: true

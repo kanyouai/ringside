@@ -1,14 +1,25 @@
 import { get, put, post, del, upload } from '../api.js';
-import { html, icon, toast, toastError, confirmDialog, $ } from '../ui.js';
+import { html, raw, icon, toast, toastError, confirmDialog, $ } from '../ui.js';
 import { fmtDateTime, UK } from '../time.js';
 import { session } from '../app.js';
 
 const TABS = [
+  ['keys', 'API keys'],
   ['general', 'Setup & general'], ['calling', 'Calling rules'], ['recordings', 'Recordings'], ['templates', 'SMS & scripts'],
-  ['inbound', 'Inbound calls'], ['dnc', 'Do-not-call list'], ['team', 'Team'], ['audit', 'Audit log'],
+  ['inbound', 'Inbound calls'], ['dnc', 'Do-not-call list'], ['team', 'Team & password'], ['audit', 'Audit log'],
 ];
 const DAYS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
-let tab = 'general';
+let tab = 'keys';
+
+const KEY_GROUPS = [
+  { id: 'twilio', title: 'Twilio', sub: 'Calls, recordings, SMS and number checks', test: 'twilio' },
+  { id: 'llm', title: 'AI brain — OpenRouter', sub: 'One key covers OpenAI and Anthropic models', test: 'llm' },
+  { id: 'stt', title: 'Speech-to-text', sub: 'Hears the lead', test: 'stt' },
+  { id: 'tts', title: 'Voice', sub: 'How the AI agent sounds', test: 'tts' },
+  { id: 'agent', title: 'AI agent connection', sub: 'Where Twilio sends AI calls', test: 'agent' },
+  { id: 'other', title: 'Optional', sub: '' },
+];
+const LLM_SUGGESTIONS = ['openai/gpt-6-luna', 'anthropic/claude-haiku-5.5', 'openai/gpt-4.1-nano', 'openai/gpt-4o-mini'];
 
 export async function render(root) {
   let data = await get('/settings');
@@ -21,8 +32,78 @@ export async function render(root) {
       <div id="pane"></div></div></div>`;
     root.querySelectorAll('[data-tab]').forEach((b) => { b.onclick = () => { tab = b.dataset.tab; paint(); }; });
     const pane = $('#pane', root);
-    ({ general, calling, recordings, templates, inbound, dnc, team, audit })[tab](pane);
+    ({ keys, general, calling, recordings, templates, inbound, dnc, team, audit })[tab](pane);
   };
+
+  async function keys(pane) {
+    if (!isAdmin) { pane.innerHTML = card('API keys', html`<p class="muted">Only admins can see or change API keys.</p>`); return; }
+    const fields = await get('/secrets');
+    const sourceTag = (f) => (f.broken
+      ? html`<span class="badge invalid">Re-enter</span>`
+      : f.source === 'app' ? html`<span class="badge ready">Saved</span>`
+        : f.source === 'env' ? html`<span class="badge plain">From .env</span>`
+          : html`<span class="badge plain" style="opacity:.7">Not set</span>`);
+    const input = (f) => {
+      if (f.options) {
+        return html`<select name="${f.key}"><option value="">Default</option>${f.options.map((o) => html`<option ${f.value === o ? 'selected' : ''}>${o}</option>`)}</select>`;
+      }
+      if (f.secret) {
+        return html`<div class="row"><input type="password" name="${f.key}" autocomplete="new-password" spellcheck="false"
+            placeholder="${f.masked ? `${f.masked}  — saved, type to replace` : 'Paste key'}">
+          ${f.source === 'app' ? html`<button type="button" class="btn sm ghost icon" data-clear="${f.key}" title="Remove saved key">${icon('trash')}</button>` : ''}</div>`;
+      }
+      const list = ['LLM_MODEL', 'LLM_FALLBACK_MODELS'].includes(f.key) ? 'llm-models' : '';
+      return html`<input name="${f.key}" value="${f.value}" placeholder="${f.hint || ''}" spellcheck="false" ${list ? raw(`list="${list}"`) : ''}>`;
+    };
+    pane.innerHTML = html`<form id="keys-form">
+      <div class="notice info" style="margin-bottom:16px">${icon('shield')}<span>Keys are encrypted on your server and never shown again in full. Changes apply to the next call — no restart needed.</span></div>
+      <datalist id="llm-models">${LLM_SUGGESTIONS.map((m) => html`<option value="${m}"></option>`)}</datalist>
+      ${KEY_GROUPS.map((g) => html`<div class="card" style="margin-bottom:16px">
+        <div class="card-head"><div><h2>${g.title}</h2>${g.sub ? html`<span class="muted small">${g.sub}</span>` : ''}</div>
+          ${g.test ? html`<div class="row"><span class="small" data-result="${g.test}"></span><button type="button" class="btn sm" data-test="${g.test}">Test</button></div>` : ''}</div>
+        <div class="card-body"><div class="form-grid">
+          ${fields.filter((f) => f.group === g.id).map((f) => html`<label class="field">
+            <span class="row between"><span>${f.label}</span>${sourceTag(f)}</span>
+            ${input(f)}${f.hint && (f.secret || f.options) ? html`<span class="hint">${f.hint}</span>` : ''}</label>`)}
+        </div></div></div>`)}
+      <div class="row" style="justify-content:flex-end;position:sticky;bottom:16px"><button class="btn primary" type="submit">${icon('check')}Save API keys</button></div>
+    </form>`;
+
+    const form = $('#keys-form', pane);
+    const original = Object.fromEntries(fields.map((f) => [f.key, f.secret ? '' : f.value]));
+    const cleared = new Set();
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const body = {};
+      for (const f of fields) {
+        const v = form.elements[f.key].value.trim();
+        if (cleared.has(f.key)) body[f.key] = null;
+        else if (f.secret ? v : v !== original[f.key]) body[f.key] = v;
+      }
+      if (!Object.keys(body).length) return toast('Nothing changed');
+      try {
+        await put('/secrets', body);
+        data = await get('/settings');
+        toast(`Saved ${Object.keys(body).length} ${Object.keys(body).length === 1 ? 'setting' : 'settings'}`);
+        keys(pane);
+      } catch (err) { toastError(err); }
+    };
+    pane.querySelectorAll('[data-clear]').forEach((b) => {
+      b.onclick = () => { cleared.add(b.dataset.clear); b.closest('.row').querySelector('input').placeholder = 'Will be removed when you save'; b.remove(); };
+    });
+    pane.querySelectorAll('[data-test]').forEach((b) => {
+      b.onclick = async () => {
+        const out = pane.querySelector(`[data-result="${b.dataset.test}"]`);
+        b.disabled = true; out.textContent = 'Testing…'; out.style.color = 'var(--muted)';
+        try {
+          const r = await post('/secrets/test', { service: b.dataset.test });
+          out.textContent = `${r.ok ? '✓' : '✕'} ${r.detail}`;
+          out.style.color = r.ok ? 'var(--accent)' : 'var(--danger)';
+        } catch (err) { out.textContent = err.message; out.style.color = 'var(--danger)'; }
+        b.disabled = false;
+      };
+    });
+  }
 
   const save = async (patchObj, msg = 'Saved') => {
     try { data = { ...data, ...(await put('/settings', patchObj)) }; toast(msg); } catch (e) { toastError(e); }
@@ -41,16 +122,16 @@ export async function render(root) {
         ${check(env.voice, 'Browser calling', env.voice ? 'API key, TwiML App and caller ID set' : 'set TWILIO_API_KEY_*, TWILIO_TWIML_APP_SID, TWILIO_CALLER_ID')}
         ${check(env.agentSecret && (env.agentWsUrl || env.agentSipUri), 'AI agent link', env.agentWsUrl || env.agentSipUri || 'set AI_AGENT_WS_URL and AI_AGENT_SHARED_SECRET')}
         ${check(true, 'TPS provider', env.tpsProvider === 'stub' ? 'manual CSV import' : env.tpsProvider)}
-        <p class="muted small" style="margin-top:10px">These come from the .env file on your server. Change them there and restart: <span class="mono">docker compose up -d</span></p>`)}
+        <p class="muted small" style="margin-top:10px">Add or change these under <b>API keys</b> — no restart needed.</p>`)}
       <form>${card('General', html`<div class="form-grid">
-        <label class="field">Caller ID<span class="hint">Your Twilio UK number. Blank = TWILIO_CALLER_ID (${env.callerIdEnv || 'not set'})</span><input name="caller_id" value="${s.caller_id}" placeholder="${env.callerIdEnv}"></label>
+        
         <label class="field">Default country for new lists<select name="default_country">${['GB', 'AU', 'IE', 'US', 'CA', 'NZ', 'MY'].map((c) => html`<option ${s.default_country === c ? 'selected' : ''}>${c}</option>`)}</select></label>
         <label class="field">Twilio cost per minute (${s.currency})<span class="hint">Used for cost estimates on the dashboard</span><input name="twilio_rate_per_min" type="number" step="0.001" value="${s.twilio_rate_per_min}"></label>
         <label class="field">Paid lookup cost per number<span class="hint">Line type + line status</span><div class="row"><input name="lookup_lti_cost" type="number" step="0.001" value="${s.lookup_lti_cost}"><input name="lookup_line_status_cost" type="number" step="0.001" value="${s.lookup_line_status_cost}"></div></label>
         <div class="full muted small">Time zones: leads in ${env.timezone}, you in ${env.myTimezone}.</div>
       </div>`)}${saveBtn}</form>`;
     formSubmit(pane, (fd) => ({
-      caller_id: fd.get('caller_id').trim(), default_country: fd.get('default_country'),
+      default_country: fd.get('default_country'),
       twilio_rate_per_min: Number(fd.get('twilio_rate_per_min')), lookup_lti_cost: Number(fd.get('lookup_lti_cost')), lookup_line_status_cost: Number(fd.get('lookup_line_status_cost')),
     }));
   }
@@ -187,9 +268,19 @@ export async function render(root) {
   }
 
   async function team(pane) {
-    if (!isAdmin) { pane.innerHTML = card('Team', html`<p class="muted">Only admins can manage the team.</p>`); return; }
+    const pw = card('Change my password', html`<form class="form-grid" id="pw">
+      <label class="field">Current password<input name="current" type="password" autocomplete="current-password" required></label>
+      <label class="field">New password<span class="hint">10+ characters</span><input name="next" type="password" autocomplete="new-password" minlength="10" required></label>
+      <div class="full row" style="justify-content:flex-end"><button class="btn primary">Change password</button></div></form>`);
+    const wirePw = () => {
+      $('#pw', pane).onsubmit = async (e) => {
+        e.preventDefault();
+        try { await post('/me/password', Object.fromEntries(new FormData(e.target))); e.target.reset(); toast('Password changed'); } catch (err) { toastError(err); }
+      };
+    };
+    if (!isAdmin) { pane.innerHTML = html`${pw}`; wirePw(); return; }
     const users = await get('/users');
-    pane.innerHTML = html`${card('Team members', html`${users.map((u) => html`<div class="list-item"><span class="grow">${u.email}</span><span class="badge plain">${u.role}</span><span class="muted small">${fmtDateTime(u.created_at, UK)}</span></div>`)}`)}
+    pane.innerHTML = html`${pw}${card('Team members',html`${users.map((u) => html`<div class="list-item"><span class="grow">${u.email}</span><span class="badge plain">${u.role}</span><span class="muted small">${fmtDateTime(u.created_at, UK)}</span></div>`)}`)}
       ${card('Add a caller', html`<form class="form-grid" id="add">
         <label class="field">Email<input name="email" type="email" required></label>
         <label class="field">Password<span class="hint">10+ characters</span><input name="password" type="password" minlength="10" required></label>
@@ -199,6 +290,7 @@ export async function render(root) {
       e.preventDefault();
       try { await post('/users', Object.fromEntries(new FormData(e.target))); toast('Member added'); team(pane); } catch (err) { toastError(err); }
     };
+    wirePw();
   }
 
   async function audit(pane) {
