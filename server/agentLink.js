@@ -52,7 +52,8 @@ export async function agentHealth({ maxAgeMs = 5000 } = {}) {
   try {
     const r = await fetch(config.agent.healthUrl, { signal: AbortSignal.timeout(3000) });
     const body = await r.json().catch(() => ({}));
-    lastHealth = { ok: r.ok && body.ok !== false, at: Date.now(), detail: r.ok ? body : `HTTP ${r.status}` };
+    const why = body.problems?.length ? `Agent not ready: ${body.problems.join(', ')} (Settings → API keys)` : `HTTP ${r.status}`;
+    lastHealth = { ok: r.ok && body.ok !== false, at: Date.now(), detail: r.ok ? body : why };
   } catch (e) {
     lastHealth = { ok: false, at: Date.now(), detail: e.name === 'TimeoutError' ? 'timed out' : e.message };
   }
