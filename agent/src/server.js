@@ -23,6 +23,9 @@ function missingKeys() {
 
 export function createAgentServer({ log = console } = {}) {
   const server = http.createServer(async (req, res) => {
+    // Liveness for Docker/Traefik: the process is up, even if API keys are still missing.
+    if (req.url === '/livez') { res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"ok":true}'); return; }
+    // Readiness for the dialer: can this agent take a real call right now?
     if (req.url === '/health') {
       await refreshRemoteConfig({ maxAgeMs: 15_000 });
       const sorted = [...latencies].sort((a, b) => a - b);
