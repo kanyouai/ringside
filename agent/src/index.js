@@ -8,5 +8,5 @@ if (!config.sharedSecret) console.warn('[agent] AI_AGENT_SHARED_SECRET is not se
 createAgentServer().listen(config.port, async () => {
   await refreshRemoteConfig({ maxAgeMs: 0 }); // keys saved in the dialer's Settings → API keys
   setInterval(() => refreshRemoteConfig({ maxAgeMs: 0 }), 60_000).unref();
-  console.log(`Kanyou agent listening on :${config.port} — STT ${sttName()}, LLM ${[config.llm.model, ...config.llm.fallbackModels].join(' → ')}, TTS ${ttsName()}`);
+  console.log(`Ringside agent listening on :${config.port} — STT ${sttName()}, LLM ${[config.llm.model, ...config.llm.fallbackModels].join(' → ')}, TTS ${ttsName()}`);
 });

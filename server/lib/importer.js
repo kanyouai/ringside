@@ -39,7 +39,7 @@ export function parseFile(buffer, filename) {
   let table;
   if (ext === 'csv' || ext === 'txt') {
     const text = buffer.toString('utf8').replace(/^﻿/, '');
-    table = Papa.parse(text, { skipEmptyLines: 'greedy' }).data;
+    table = Papa.parse(text, { skipEmptyLines: false }).data; // blank lines are dropped below, keeping line numbers
   } else if (ext === 'xlsx' || ext === 'xls') {
     const wb = XLSX.read(buffer, { type: 'buffer' });
     const sheet = wb.Sheets[wb.SheetNames[0]];
@@ -47,16 +47,19 @@ export function parseFile(buffer, filename) {
   } else {
     throw new Error('Unsupported file type. Upload a .csv, .xlsx or .xls file.');
   }
-  table = table.map((r) => r.map((c) => String(c ?? '').trim())).filter((r) => r.some(Boolean));
-  if (!table.length) throw new Error('The file is empty.');
+  // Keep each row's line number in the file, so problems can point at the right row.
+  const numbered = table.map((r, i) => ({ cells: r.map((c) => String(c ?? '').trim()), line: i + 1 })).filter((r) => r.cells.some(Boolean));
+  if (!numbered.length) throw new Error('The file is empty.');
 
   // Header = first row that has at least two non-empty cells.
-  const headerIdx = table.findIndex((r) => r.filter(Boolean).length >= 2);
-  const headerRow = table[headerIdx >= 0 ? headerIdx : 0];
-  const width = Math.max(...table.map((r) => r.length));
+  let headerIdx = numbered.findIndex((r) => r.cells.filter(Boolean).length >= 2);
+  if (headerIdx < 0) headerIdx = 0;
+  const headerRow = numbered[headerIdx].cells;
+  const width = Math.max(...numbered.map((r) => r.cells.length));
   const headers = Array.from({ length: width }, (_, i) => headerRow[i] || `Column ${i + 1}`);
-  const rows = table.slice((headerIdx >= 0 ? headerIdx : 0) + 1).map((r) => headers.map((_, i) => r[i] ?? ''));
-  return { headers, rows };
+  const body = numbered.slice(headerIdx + 1);
+  const rows = body.map((r) => headers.map((_, i) => r.cells[i] ?? ''));
+  return { headers, rows, rowNumbers: body.map((r) => r.line) };
 }
 
 /** Score how well a header (and its sample values) matches each field. */
@@ -109,24 +112,33 @@ const toNumber = (v) => {
  * Turn raw rows into lead objects. Removes duplicates within the file and
  * against `existingPhones` (a Set of E.164 numbers already in the database).
  */
-export function buildLeads(headers, rows, mapping, { defaultCountry = 'GB', existingPhones = new Set() } = {}) {
+export function buildLeads(headers, rows, mapping, { defaultCountry = 'GB', existingPhones = new Set(), rowNumbers = null } = {}) {
   const get = (row, field) => (mapping[field] !== undefined && mapping[field] !== null && mapping[field] !== '' ? row[mapping[field]] ?? '' : '');
   const mappedCols = new Set(Object.values(mapping).map(Number));
-  const seen = new Set();
+  const seen = new Map(); // e164 -> first row number
   const leads = [];
-  let dupInFile = 0, dupExisting = 0, invalid = 0;
+  const issues = []; // { row, type: 'invalid'|'duplicate'|'empty', message } — row is the spreadsheet row number
+  let dupInFile = 0, dupExisting = 0, invalid = 0, empty = 0;
 
-  for (const row of rows) {
+  rows.forEach((row, i) => {
+    const rowNo = rowNumbers?.[i] ?? i + 2; // the row number as shown in a spreadsheet
     const phoneRaw = get(row, 'phone');
     const business = get(row, 'business');
-    if (!phoneRaw && !business) continue;
+    if (!phoneRaw && !business) { empty++; issues.push({ row: rowNo, type: 'empty', message: 'No phone number or business name: skipped.' }); return; }
     const phone = normalisePhone(phoneRaw, defaultCountry);
     if (phone.e164 && phone.valid) {
-      if (seen.has(phone.e164)) { dupInFile++; continue; }
-      if (existingPhones.has(phone.e164)) { dupExisting++; continue; }
-      seen.add(phone.e164);
+      if (seen.has(phone.e164)) { dupInFile++; issues.push({ row: rowNo, type: 'duplicate', message: `Same number as row ${seen.get(phone.e164)}: skipped.` }); return; }
+      if (existingPhones.has(phone.e164)) { dupExisting++; issues.push({ row: rowNo, type: 'duplicate', message: 'This number is already in another list: skipped.' }); return; }
+      seen.set(phone.e164, rowNo);
     } else {
       invalid++;
+      const hasCountry = /^\s*(\+|00)/.test(phoneRaw);
+      issues.push({
+        row: rowNo, type: 'invalid',
+        message: !phoneRaw ? 'No phone number: imported, but cannot be called.'
+          : hasCountry ? `"${String(phoneRaw).slice(0, 30)}" is not a valid phone number: imported, but cannot be called.`
+            : `"${String(phoneRaw).slice(0, 30)}" is not a valid ${defaultCountry} number. If it belongs to another country, add its country code (e.g. +1…). Imported, but cannot be called.`,
+      });
     }
     const extra = {};
     headers.forEach((h, i) => { if (!mappedCols.has(i) && row[i]) extra[h] = row[i]; });
@@ -152,6 +164,6 @@ export function buildLeads(headers, rows, mapping, { defaultCountry = 'GB', exis
       number_status: phone.e164 && phone.valid ? 'pending' : 'invalid',
       line_type: phone.lineType,
     });
-  }
-  return { leads, stats: { total: rows.length, imported: leads.length, dupInFile, dupExisting, duplicates: dupInFile + dupExisting, invalid } };
+  });
+  return { leads, issues, stats: { total: rows.length, imported: leads.length, dupInFile, dupExisting, duplicates: dupInFile + dupExisting, invalid, empty } };
 }

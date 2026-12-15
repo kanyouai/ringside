@@ -154,16 +154,58 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 `;
 
+// Numbered, additive migrations. PRAGMA user_version records the last one applied,
+// so upgrading is just starting the new version against the old database.
+const MIGRATIONS = [
+  // 1: call lifecycle, outcome provenance and per-call agent snapshot
+  (d) => {
+    addColumn(d, 'calls', 'finalized_at TEXT');
+    addColumn(d, 'calls', 'outcome_source TEXT'); // human | ai | system
+    addColumn(d, 'calls', 'error TEXT');
+    addColumn(d, 'calls', 'agent_snapshot_json TEXT');
+    addColumn(d, 'calls', 'result_at TEXT');
+    addColumn(d, 'calls', 'sms_count INTEGER NOT NULL DEFAULT 0');
+    d.exec(`CREATE TABLE IF NOT EXISTS agent_nonces (sig TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)`);
+    d.exec('CREATE INDEX IF NOT EXISTS idx_calls_campaign ON calls(campaign_id, status)');
+  },
+  // 2: extensions are managed separately from the general settings API.
+  (d) => d.exec(`
+    CREATE TABLE skills (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE COLLATE NOCASE NOT NULL,
+      instructions TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE mcp_servers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, url TEXT UNIQUE NOT NULL,
+      token_enc TEXT, tools TEXT NOT NULL, approved TEXT NOT NULL DEFAULT '[]'
+    );
+    CREATE TABLE mcp_access (id INTEGER PRIMARY KEY CHECK(id = 1), digest TEXT NOT NULL);
+    ALTER TABLE calls ADD COLUMN mcp_count INTEGER NOT NULL DEFAULT 0;
+  `),
+];
+
+function addColumn(d, table, def) {
+  const name = def.split(' ')[0];
+  if (!d.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === name)) {
+    d.exec(`ALTER TABLE ${table} ADD COLUMN ${def}`);
+  }
+}
+
 export function openDb(file = config.dbPath) {
   const db = new Database(file);
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
   db.pragma('busy_timeout = 5000');
   db.exec(SCHEMA);
+  const version = db.pragma('user_version', { simple: true });
+  for (let i = version; i < MIGRATIONS.length; i++) {
+    db.transaction(() => { MIGRATIONS[i](db); db.pragma(`user_version = ${i + 1}`); })();
+  }
   return db;
 }
 
-export let db = openDb(process.env.NODE_ENV === 'test' ? ':memory:' : config.dbPath);
+export const SCHEMA_VERSION = MIGRATIONS.length;
+
+export let db = openDb(process.env.NODE_ENV === 'test' || config.localDemo ? ':memory:' : config.dbPath);
 
 export const now = () => new Date().toISOString();
 

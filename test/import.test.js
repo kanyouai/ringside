@@ -104,3 +104,35 @@ test('rejects unsupported files and requires a phone column', async () => {
   const r = await importCsv(c, 'Name,City\nA,B\n', { mapping: { business: 0 } }).catch((e) => e);
   assert.equal(r.status, 400);
 });
+
+test('check step: row-level problems, explicit country, DNC flag, and nothing saved until commit', async () => {
+  const c = client(srv.base);
+  await c.login();
+  const csv = 'Business,Phone\nGood Ltd,0113 496 0301\nDup Ltd,0113 496 0301\nBad Ltd,12345\nUS Co,202 555 0101\n,\nForeign,+1 202 555 0102\n';
+  const form = new FormData();
+  form.append('file', new Blob([csv], { type: 'text/csv' }), 'check.csv');
+  const prev = await c.post('/api/import/preview', undefined, { form });
+  assert.equal(prev.status, 200, prev.text);
+  const leadsBefore = (await c.get('/api/leads')).json.length;
+
+  const noCountry = await c.post('/api/import/check', { uploadId: prev.json.uploadId, mapping: prev.json.mapping, defaultCountry: '' });
+  assert.equal(noCountry.status, 400, 'a country must be chosen for numbers without a country code');
+
+  const gb = await c.post('/api/import/check', { uploadId: prev.json.uploadId, mapping: prev.json.mapping, defaultCountry: 'GB' });
+  assert.equal(gb.status, 200, gb.text);
+  const byRow = Object.fromEntries(gb.json.issues.map((i) => [i.row, i]));
+  assert.equal(byRow[3].type, 'duplicate');
+  assert.match(byRow[3].message, /row 2/);
+  assert.equal(byRow[4].type, 'invalid');
+  assert.match(byRow[5].message, /not a valid GB number.*country code/);
+  assert.equal(byRow[6], undefined, 'blank lines are ignored, and row numbers still match the file');
+  assert.equal(byRow[7], undefined, 'a number with its own country code is fine');
+  assert.equal((await c.get('/api/leads')).json.length, leadsBefore, 'checking saves nothing');
+
+  const us = await c.post('/api/import/check', { uploadId: prev.json.uploadId, mapping: prev.json.mapping, defaultCountry: 'US' });
+  assert.equal(us.json.issues.find((i) => i.row === 5), undefined, 'with US chosen, the US number is valid');
+
+  const commit = await c.post('/api/import/commit', { uploadId: prev.json.uploadId, mapping: prev.json.mapping, defaultCountry: 'GB', name: 'Checked' });
+  assert.equal(commit.status, 200, commit.text);
+  assert.equal(commit.json.stats.dupInFile, 1);
+});

@@ -8,21 +8,24 @@ import WebSocket from 'ws';
 const SECRET = 'agent-test-secret';
 
 // ── Fake dialer: verifies HMAC and records everything ──
-const seen = { events: [], results: [], actions: [], badSig: 0 };
+const seen = { events: [], results: [], actions: [], badSig: 0, nonces: new Set() };
 const dialerSrv = http.createServer((req, res) => {
   let body = '';
   req.on('data', (c) => { body += c; });
   req.on('end', () => {
     const ts = req.headers['x-kanyou-timestamp'];
-    const expected = crypto.createHmac('sha256', SECRET).update(`${ts}.${req.method}.${req.url}.${body}`).digest('hex');
-    if (req.headers['x-kanyou-signature'] !== expected) { seen.badSig++; res.writeHead(401).end('{}'); return; }
+    const nonce = req.headers['x-kanyou-nonce'];
+    const expected = crypto.createHmac('sha256', SECRET).update(`${ts}.${nonce}.${req.method}.${req.url}.${body}`).digest('hex');
+    if (!nonce || req.headers['x-kanyou-signature'] !== expected) { seen.badSig++; res.writeHead(401).end('{}'); return; }
+    if (seen.nonces.has(nonce)) { seen.badSig++; res.writeHead(409).end('{}'); return; }
+    seen.nonces.add(nonce);
     const json = body ? JSON.parse(body) : {};
     res.writeHead(200, { 'content-type': 'application/json' });
     if (req.url.startsWith('/api/agent/lead/')) {
       return res.end(JSON.stringify({
         call: { id: 7, direction: 'outbound' },
         lead: { business: 'Test Plumbing', contactName: 'Dave', reviews: 57, previewUrl: 'https://p.example' },
-        settings: { systemPrompt: 'You are a test agent.', firstMessage: 'Hi Dave, I am an AI assistant calling for Ibrahem from Kanyou AI.', maxCallSeconds: 60, voicemailAction: 'hangup' },
+        settings: { systemPrompt: 'You are a test agent.', firstMessage: 'Hi Dave, I am an AI assistant calling for Test Studio.', maxCallSeconds: 60, voicemailAction: 'hangup', businessName: 'Test Studio' },
       }));
     }
     if (req.url === '/api/agent/event') seen.events.push(json);
@@ -129,7 +132,7 @@ test('full call: greets, barge-in clears audio, answers, uses tools, hangs up, p
   assert.equal(r.outcome, 'interested');
   assert.equal(r.interested, true);
   assert.ok(r.transcript.length >= 4);
-  assert.match(r.transcript[0].text, /AI assistant calling for Ibrahem/);
+  assert.match(r.transcript[0].text, /AI assistant calling for Test Studio/);
   assert.ok(r.latency_ms.length >= 1, 'latency is measured per turn');
   assert.ok(r.latency_ms.every((ms) => ms < 1000), `latency under 1s with mock providers: ${r.latency_ms}`);
   assert.ok(typeof r.cost_estimate === 'number');

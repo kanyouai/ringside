@@ -41,15 +41,22 @@ export function tick() {
     if (free <= 0) continue;
     const jobs = all("SELECT * FROM jobs WHERE status = 'queued' AND type = ? AND run_after <= ? ORDER BY id LIMIT ?", type, ts, free);
     for (const job of jobs) {
-      run("UPDATE jobs SET status = 'running', updated_at = ? WHERE id = ?", ts, job.id);
+      // Claim atomically: only the worker whose UPDATE changes the row runs the job.
+      if (!claimJob(job.id, ts)) continue;
       runJob(job, h);
     }
   }
 }
 
+/** Move a queued job to running. Returns false if another worker got there first. */
+export function claimJob(id, ts = now()) {
+  return run("UPDATE jobs SET status = 'running', updated_at = ? WHERE id = ? AND status = 'queued'", ts, id).changes === 1;
+}
+
 export function startJobs(intervalMs = 500) {
-  // Jobs that were mid-flight when the server stopped go back in the queue.
-  run("UPDATE jobs SET status = 'queued' WHERE status = 'running'");
+  // Jobs that were mid-flight when the server stopped go back in the queue — only the
+  // types handled here. ('ai_call' jobs belong to the campaign runner and must never be redialed.)
+  for (const type of handlers.keys()) run("UPDATE jobs SET status = 'queued' WHERE status = 'running' AND type = ?", type);
   run("DELETE FROM jobs WHERE status IN ('done','cancelled') AND created_at < ?", new Date(Date.now() - 7 * 86400_000).toISOString());
   timer = setInterval(tick, intervalMs);
   timer.unref();

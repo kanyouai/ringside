@@ -36,6 +36,10 @@ export async function render(root) {
   };
 
   async function keys(pane) {
+    if (session.demo) {
+      pane.innerHTML = card('Simulated providers', html`<p class="ink-2">Demo calls run locally. Start the full app to connect real providers.</p><a class="btn" href="#/setup">View setup guide</a>`);
+      return;
+    }
     if (!isAdmin) { pane.innerHTML = card('API keys', html`<p class="muted">Only admins can see or change API keys.</p>`); return; }
     const fields = await get('/secrets');
     const sourceTag = (f) => (f.broken
@@ -230,7 +234,7 @@ export async function render(root) {
           <option value="browser" ${s.inbound_mode === 'browser' ? 'selected' : ''}>Ring my browser, then voicemail</option>
           <option value="ai" ${s.inbound_mode === 'ai' ? 'selected' : ''}>Always the AI agent</option>
           <option value="voicemail" ${s.inbound_mode === 'voicemail' ? 'selected' : ''}>Always voicemail</option></select></label>
-        <div class="field">My hours (Malaysia time) — outside these, calls skip the browser
+        <div class="field">My hours (your time zone) — outside these, calls skip the browser
           <div class="row"><input type="time" name="my_start" value="${s.my_hours.start}" style="width:auto"><span class="muted">to</span><input type="time" name="my_end" value="${s.my_hours.end}" style="width:auto"></div></div>
         <label class="field">Voicemail greeting<input name="voicemail_greeting" value="${s.voicemail_greeting}"></label>
         <div class="notice info">${icon('info')}<span>In Twilio, set your number's <b>A call comes in</b> webhook to <span class="mono">${data.env.appUrl}/twilio/voice</span> (POST) and <b>A message comes in</b> to <span class="mono">${data.env.appUrl}/twilio/sms</span>.</span></div>
@@ -241,7 +245,7 @@ export async function render(root) {
   async function dnc(pane) {
     const rows = await get('/dnc');
     pane.innerHTML = html`
-      ${card('Add a number', html`<form class="row wrap" id="add"><input name="phone" placeholder="07700 900123 or +44…" style="max-width:240px" required>
+      ${card('Add a number', html`<form class="row wrap" id="add"><input name="phone" placeholder="020 7946 0123 or +44…" style="max-width:240px" required>
         <input name="reason" placeholder="Reason (optional)" style="max-width:280px"><button class="btn primary">Add to DNC</button></form>
         <div class="row" style="margin-top:12px"><input type="file" id="imp" accept=".csv,.xlsx,.xls" style="max-width:320px"><button class="btn" id="imp-go">${icon('upload')}Import file</button></div>`)}
       ${card(`Blocked numbers (${rows.length})`, rows.length ? html`<div class="table-wrap"><table class="table"><thead><tr><th>Number</th><th>Reason</th><th>Added</th><th></th></tr></thead><tbody>

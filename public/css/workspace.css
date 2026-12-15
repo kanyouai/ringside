@@ -1,0 +1,174 @@
+@font-face { font-family: Inter; src: url(/vendor/inter.woff2) format("woff2"); font-weight:100 900; font-display:swap }
+@font-face { font-family: Manrope; src: url(/vendor/manrope.woff2) format("woff2"); font-weight:200 800; font-display:swap }
+[hidden] { display:none !important }
+:root { --dials:#0ba48d; --connected:#8972e5 }
+h2 { font:750 16px/1.4 Manrope,var(--font); letter-spacing:-.022em }
+.brand { font:800 19px Manrope,var(--font); letter-spacing:-.65px; padding-bottom:10px }
+.brand-light { font-weight:500 }
+.sidebar { padding:22px 14px 16px }
+.nav-label { font-size:10.5px; color:var(--muted); text-transform:uppercase; font-weight:650; letter-spacing:.1em; margin:21px 13px 6px }
+.nav a { gap:13px; font-size:13.5px }
+.nav a.active { font-weight:650 }
+.nav a.active svg { stroke-width:2.2 }
+.sidebar-foot { padding-top:22px }
+.user-row { border-top:1px solid var(--border); padding:16px 0 0; gap:9px }
+.user-row .ellipsis { font-weight:650; text-transform:capitalize; color:var(--ink) }
+.user-row small { font-size:11px }
+.avatar,.feature-icon,.call-icon,.metric-icon { flex:none; display:grid; place-items:center; background:var(--accent-soft); color:var(--accent); width:34px; height:34px; border-radius:10px }
+.avatar { border-radius:50%; font-weight:700 }
+.demo-banner { color:var(--ink-2); background:var(--surface); font-size:12px; padding-block:12px }
+.demo-banner .dot { background:var(--star) }
+.demo-banner a { margin-left:auto; font-weight:600 }
+.demo-banner svg,.link svg { width:14px }
+.page-head { align-items:center; margin-bottom:24px }
+.page-head .sub { font-size:13.5px; line-height:1.55 }
+.tabbar button { border:0; font:inherit; background:none; cursor:pointer }
+.card,.row>*,.grid>*,.stack>*,.field,.page-head>* { min-width:0 }
+.card-head { flex-wrap:wrap }
+.login { background:radial-gradient(ellipse at 50% 0%,var(--accent-soft),transparent 70%) }
+.login .card { width:min(430px,100%); padding:clamp(22px,4vw,36px) }
+.login input { min-height:43px }
+.login .brand { margin-bottom:22px; border-bottom:1px solid var(--border) }
+.login .stack { gap:17px }
+.login .muted { font-size:13px }
+.setup-summary { margin-bottom:18px }
+.setup-summary progress { width:100%; height:9px; accent-color:var(--accent) }
+.setup-summary + .stack .card-head { justify-content:flex-start }
+.setup-summary + .stack .card-head h2 { margin-right:auto }
+.setup-summary + .stack .card-head:has(+ [hidden]) { border:0 }
+.setup-summary + .stack .card-body > p + a { margin-top:12px }
+.agent-links { margin-bottom:20px }
+#preview-card,#test-card { scroll-margin-top:22px }
+.feature-icon { width:48px; height:48px; margin:0 auto 14px; border-radius:14px }
+.feature-icon svg { width:25px; height:25px }
+.subheading { margin:26px 0 14px }
+.skill-row { display:flex; align-items:center; padding:16px 20px; gap:14px }
+.skill-row+.skill-row { border-top:1px solid var(--border) }
+.server-box { border-top:1px solid var(--border); padding-top:16px; overflow-wrap:anywhere }
+.server-box input[type=checkbox] { flex:none; margin-top:3px }
+#connection-status { color:var(--danger) }
+.skill-row h3, .modal-body, .notice, .checks, .card-body { overflow-wrap:anywhere }
+.btn:disabled { cursor:not-allowed }
+
+/* Keep the status and filters usable on narrow screens. */
+.clocks { flex-wrap:wrap; row-gap:7px }
+@media (max-width:360px) {
+  .dialer-top .seg button { padding-inline:7px; font-size:12px }
+  .call-tools .btn { padding-inline:6px; font-size:12px }
+  .dialer .btn.lg { padding-inline:8px }
+  .dialer { grid-template-columns:minmax(0,1fr) }
+}
+.clocks .badge { white-space:normal; height:auto; padding-block:4px }
+.call-filters { margin-bottom:14px }
+.call-filters summary { cursor:pointer; font-weight:600; font-size:13px }
+.call-filters[open] summary { margin-bottom:14px }
+.call-filters select { max-width:100% }
+@media(max-width:710px){
+  .savebar { flex-direction:row; align-items:center; padding:9px 12px }
+  .savebar #save-state { font-size:11px }
+  #tbl thead { display:none }
+  #tbl table,#tbl tbody { display:block }
+  #tbl tr { display:grid; grid-template-columns:minmax(0,1fr) auto auto; padding:14px; gap:9px 8px; align-items:center }
+  #tbl tr + tr { border-top:1px solid var(--border) }
+  #tbl td { padding:0; border:0; font-size:12px; overflow-wrap:anywhere }
+  #tbl td:nth-child(2) { grid-area:1/1/2/3; font-size:14px }
+  #tbl td:nth-child(3) { grid-area:1/3; justify-self:end }
+  #tbl td:nth-child(7) { grid-column:1/-1 }
+  #tbl .badge { white-space:normal; height:auto; padding-block:3px }
+}
+
+/* Call reports */
+.period-picker { position:relative }
+.period-picker svg { position:absolute; left:12px; top:11px; pointer-events:none; color:var(--ink-2) }
+.period-picker select { cursor:pointer; padding-left:36px; font-size:13px; font-weight:550; height:37px }
+.metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:16px }
+.kpi { padding:16px 19px 17px }
+.kpi .label { font-size:13.5px; color:var(--ink-2); font-weight:550 }
+.kpi .value { font:800 32px/1.23 Manrope,var(--font); letter-spacing:-.045em; margin:4px 0 }
+.metric-icon { width:31px; height:31px; border-radius:9px }
+.kpi:nth-child(2) .metric-icon { background:#efeafd; color:#7956c9 }
+.kpi:nth-child(3) .metric-icon { background:#fff3d9; color:#af7100 }
+.kpi:nth-child(4) .metric-icon { background:var(--info-soft); color:var(--info) }
+.report-grid { display:grid; gap:16px; grid-template-columns:minmax(0,1.65fr) minmax(330px,1fr); margin-top:16px }
+.chart-panel { padding:21px 22px; display:flex; flex-direction:column }
+.legend { gap:16px; font-size:12px; color:var(--ink-2) }
+.legend span { display:flex; align-items:center; gap:6px }
+.legend span:before,.key i { content:""; width:9px; height:9px; border-radius:3px; background:var(--dials) }
+.legend span+span:before { background:var(--connected) }
+.plot { position:relative; margin:34px 17px 30px 28px; height:174px; color:var(--muted); font:11.5px var(--font); font-variant-numeric:tabular-nums }
+.plot svg { width:100%; height:100%; position:absolute; overflow:visible }
+.gridline { position:absolute; width:100%; border-top:1px dashed var(--border) }
+.gridline span { position:absolute; transform:translateY(-50%); right:calc(100% + 11px) }
+.point { position:absolute; transform:translateX(-50%); height:100%; max-width:45px }
+.point i,.point span { position:absolute; left:50%; transform:translate(-50%,-50%); white-space:nowrap }
+.point i { width:8px; height:8px; border-radius:100%; border:1.5px solid var(--surface) }
+.point span { top:calc(100% + 21px) }
+.point:hover,.point:focus { z-index:1 }
+.plot-tip { display:none; position:absolute; z-index:2; bottom:95%; left:50%; transform:translateX(calc(0% - var(--offset))); white-space:nowrap; padding:8px 12px; border-radius:8px; background:var(--ink); color:var(--surface); line-height:1.6 }
+.point:hover .plot-tip,.point:focus .plot-tip { display:block }
+.breakdown { display:flex; gap:clamp(16px,2vw,30px); justify-content:space-evenly; align-items:center; margin:auto 0; padding:20px 0 8px }
+.ring { width:46%; max-width:180px; position:relative; display:grid; place-items:center }
+.ring svg { width:100%; height:auto; transform:rotate(-90deg) }
+.ring div { position:absolute; text-align:center; font-size:12px; color:var(--muted) }
+.ring b { display:block; font:800 28px Manrope,var(--font); color:var(--ink); letter-spacing:-1px }
+.key { flex:1; max-width:200px; display:grid; gap:13px; color:var(--ink-2); font-size:12.5px }
+.key b { color:var(--ink); font-weight:650; font-variant-numeric:tabular-nums }
+.call-row,.shortcuts a { display:flex; text-decoration:none; align-items:center; padding:13px 20px; gap:13px; font-size:13px; font-weight:500 }
+.call-row + .call-row,.shortcuts a + a { border-top:1px solid var(--border) }
+.call-row:hover,.shortcuts a:hover { background:var(--surface-2) }
+.call-row:last-child,.shortcuts a:last-child { border-radius:0 0 var(--radius) var(--radius) }
+.call-icon { width:32px; height:32px; border-radius:50% }
+.call-row .cell-sub { font-weight:400; margin-top:2px; font-size:12px }
+.call-row .badge { max-width:45%; white-space:normal; height:auto; padding:4px 8px }
+.shortcuts a svg:first-child { color:var(--accent); width:18px; height:18px }
+.shortcuts a svg:last-child { color:var(--muted) }
+@media (max-width:1120px) {
+  .metrics,.report-grid { gap:10px }
+  .kpi { padding:14px }
+  .chart-panel { padding:17px }
+  .report-grid { grid-template-columns:minmax(0,1.45fr) minmax(280px,1fr) }
+  .breakdown { gap:11px }
+  .key { font-size:11.5px }
+}
+@media (max-width:990px) and (min-width:861px), (max-width:710px) {
+  .report-grid { grid-template-columns:minmax(0,1fr) }
+  .metrics { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .metric-icon { width:26px; height:26px }
+  .kpi .value { font-size:27px }
+  .kpi .label { font-size:12px }
+  .kpi .meta { font-size:11px }
+  .breakdown { gap:20px }
+  .key { font-size:12px }
+}
+@media (max-width:860px) {
+  .savebar { bottom:calc(64px + env(safe-area-inset-bottom)) }
+  .tabbar button { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; padding:4px 0; font-size:10px; color:var(--muted) }
+  .demo-banner { order:0; gap:6px; padding:8px 16px; font-size:11px }
+  .demo-banner a { display:none }
+  .demo-banner b { white-space:nowrap }
+  #phone-dot-m .dot { display:block }
+  .demo-banner span:not(.dot) { line-height:1.35 }
+  .page-head { gap:14px; margin-bottom:17px }
+  .skill-row { padding:14px 12px; gap:9px }
+  .plot { height:146px }
+  .legend { gap:9px; font-size:11px }
+  .point span { font-size:10px }
+  .card-body { padding:15px }
+  .overview .btn,.period-picker select { font-size:12px }
+  .call-row { padding:12px; gap:8px }
+  .tabbar { grid-template-columns:repeat(5,minmax(0,1fr)) }
+}
+@media(max-width:430px){
+  .kpi { padding:11px }
+  .kpi .row { gap:3px }
+  .kpi .meta { font-size:10.5px }
+  .card-head { padding:14px }
+  .overview .page-head>.row { width:100%; justify-content:space-between }
+  .overview .btn { padding:0 10px }
+  .ring { width:44% }
+  .breakdown { gap:13px }
+  .key .row { gap:6px }
+  .plot { margin-left:19px; margin-right:11px }
+  .chart-panel { padding:15px }
+  .legend { margin-left:auto }
+}

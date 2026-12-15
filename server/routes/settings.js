@@ -13,6 +13,7 @@ import { tpsProvider } from '../tps/index.js';
 import { secretsForUi, setSecrets, getSecret } from '../secrets.js';
 import { tw } from '../twilio.js';
 import { agentHealth } from '../agentLink.js';
+import { buildInstructions, currentInstructions, withSkills } from '../agentProfile.js';
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
@@ -38,10 +39,46 @@ router.get('/settings', (req, res) => {
   });
 });
 
+/** Bound and shape-check a setting. Returns the cleaned value, or throws a 400. */
+function cleanSetting(key, value) {
+  const bad = (msg) => { throw Object.assign(new Error(msg), { status: 400 }); };
+  const int = (v, lo, hi, label) => {
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < lo || n > hi) bad(`${label} must be a whole number from ${lo} to ${hi}.`);
+    return n;
+  };
+  switch (key) {
+    case 'agent_profile': {
+      if (!value || typeof value !== 'object') bad('Agent profile must be an object.');
+      const out = {};
+      for (const k of Object.keys(DEFAULTS.agent_profile)) {
+        if (k === 'faqs') {
+          out.faqs = (Array.isArray(value.faqs) ? value.faqs : []).slice(0, 30)
+            .map((f) => ({ q: String(f?.q || '').slice(0, 500).trim(), a: String(f?.a || '').slice(0, 1000).trim() }))
+            .filter((f) => f.q && f.a);
+        } else out[k] = String(value[k] ?? '').slice(0, 4000);
+      }
+      return out;
+    }
+    case 'agent_prompt_mode': return ['guided', 'custom'].includes(value) ? value : bad('agent_prompt_mode must be guided or custom.');
+    case 'currency': return /^[A-Z]{3}$/.test(String(value)) ? String(value) : bad('Use a three-letter currency code.');
+    case 'agent_max_seconds': return int(value, 30, 1800, 'Maximum call length (seconds)');
+    case 'max_concurrent_ai_calls': return int(value, 1, 20, 'Calls at once');
+    case 'retention_days':
+    case 'transcript_retention_days': return int(value, 0, 3650, 'Retention days');
+    case 'ai_calls_stopped': return Boolean(value);
+    default: return value;
+  }
+}
+
 router.put('/settings', requireAdmin, (req, res) => {
   const changed = [];
+  const clean = {};
   for (const [key, value] of Object.entries(req.body || {})) {
-    if (!(key in DEFAULTS)) return res.status(400).json({ error: `Unknown setting ${key}` });
+    if (!Object.hasOwn(DEFAULTS, key)) return res.status(400).json({ error: `Unknown setting ${key}` });
+    clean[key] = cleanSetting(key, value);
+  }
+  for (const [key, value] of Object.entries(clean)) {
     setSetting(key, value);
     changed.push(key);
   }
@@ -49,10 +86,21 @@ router.put('/settings', requireAdmin, (req, res) => {
   res.json({ settings: getAllSettings() });
 });
 
+// ── Agent instructions preview (no AI call; built from the fields) ─────
+// Not under /agent/: that prefix belongs to the HMAC-signed agent API.
+router.post('/agent-instructions/preview', (req, res) => {
+  const profile = { ...DEFAULTS.agent_profile, ...(req.body?.profile || {}) };
+  const draft = typeof req.body?.custom === 'string'
+    ? { systemPrompt: req.body.custom, firstMessage: String(req.body.firstMessage || ''), rules: String(req.body.rules || '') }
+    : buildInstructions(profile);
+  res.json({ ...withSkills(draft), current: currentInstructions() });
+});
+
 // ── API keys (encrypted in the database; secrets are never sent back in full) ──
 router.get('/secrets', requireAdmin, (req, res) => res.json(secretsForUi()));
 
 router.put('/secrets', requireAdmin, (req, res) => {
+  if (config.demoMode) return res.status(403).json({ error: 'Provider keys are disabled in demo mode.' });
   const changed = setSecrets(req.body || {}, req.user.email);
   audit(req.user.id, 'api_keys_changed', { keys: changed }); // key names only, never values
   res.json(secretsForUi());
@@ -121,7 +169,8 @@ const TESTS = {
 };
 
 router.post('/secrets/test', requireAdmin, async (req, res) => {
-  const fn = TESTS[req.body?.service];
+  if (config.demoMode) return res.json({ ok: false, detail: 'Live provider checks are disabled in demo mode.' });
+  const fn = Object.hasOwn(TESTS, req.body?.service) && TESTS[req.body.service];
   if (!fn) return res.status(400).json({ error: 'Unknown service' });
   res.json(await check(fn));
 });

@@ -48,8 +48,8 @@ async function postOnce(body, signal) {
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${config.llm.apiKey}`,
-      'HTTP-Referer': 'https://kanyou.ai', // OpenRouter attribution (ignored elsewhere)
-      'X-Title': 'Kanyou Dialer agent',
+      'HTTP-Referer': 'https://github.com/kanyouai/ringside', // OpenRouter attribution (ignored elsewhere)
+      'X-Title': 'Ringside agent',
     },
     body: JSON.stringify(body),
   });

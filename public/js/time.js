@@ -1,6 +1,11 @@
 // Time-zone helpers (same algorithm as server/lib/time.js).
-export const UK = 'Europe/London';
-export const MY = 'Asia/Kuala_Lumpur';
+// The contacts' time zone (DEFAULT_TIMEZONE) and the user's own (MY_TIMEZONE).
+// Names kept for compatibility; set from the server at start-up via setZones().
+export let UK = 'Europe/London';
+export let MY = 'Europe/London';
+export function setZones(contacts, mine) { if (contacts) UK = contacts; if (mine) MY = mine; }
+/** 'Europe/London' → 'London' */
+export const tzLabel = (tz) => String(tz).split('/').pop().replace(/_/g, ' ');
 
 const WD = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
 export function parts(date, tz) {
@@ -52,14 +57,13 @@ export function duration(sec) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
-/** Is it a sensible time to cold-call the UK? Returns null or a warning string. */
+/** Is it inside the calling window in the contacts' time zone? Returns null or a warning string. */
 export function ukCallingWarning(window, at = new Date()) {
   const p = parts(at, UK);
   const mins = p.hour * 60 + p.minute;
   const [sh, sm] = window.start.split(':').map(Number);
   const [eh, em] = window.end.split(':').map(Number);
-  if (p.weekday === 0) return 'It\'s Sunday in the UK.';
   if (!window.days.includes(p.weekday)) return 'Today is outside your calling days.';
-  if (mins < sh * 60 + sm || mins >= eh * 60 + em) return `It's outside ${window.start}–${window.end} UK time.`;
+  if (mins < sh * 60 + sm || mins >= eh * 60 + em) return `It's outside ${window.start}–${window.end} (${tzLabel(UK)} time).`;
   return null;
 }

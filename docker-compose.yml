@@ -1,5 +1,11 @@
-# Kanyou Dialer: app + your AI agent + Caddy (automatic HTTPS).
+# Ringside: app + AI agent + Caddy (automatic HTTPS).
+#
+#   npm run setup                 # once: creates .env with random secrets
 #   docker compose up -d --build
+#   docker compose logs app       # shows the one-time setup code for the first account
+#
+# Data (database, recordings, backups) lives in ./data on the host.
+# Run a single app container per database: the campaign runner is single-instance.
 services:
   app:
     container_name: kanyou-app
@@ -13,6 +19,7 @@ services:
       - ./data:/data            # dialer.db + recordings/ + backups/ live here
     expose:
       - "3000"
+    # The image's HEALTHCHECK calls /healthz.
 
   agent:
     container_name: kanyou-agent
@@ -21,11 +28,12 @@ services:
     env_file: .env
     environment:
       AGENT_PORT: 8080
-      DIALER_URL: http://kanyou-app:3000   # the agent reaches the dialer over the internal network
+      DIALER_URL: http://kanyou-app:3000   # the agent reaches the app over the internal network
     expose:
       - "8080"
     depends_on:
-      - app
+      app:
+        condition: service_healthy
 
   caddy:
     image: caddy:2.10-alpine
@@ -40,8 +48,10 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
-      - app
-      - agent
+      app:
+        condition: service_healthy
+      agent:
+        condition: service_started
 
 volumes:
   caddy_data:

@@ -24,10 +24,13 @@ Object.assign(process.env, {
 });
 
 // Stub agent health endpoint whose answer the tests can flip.
-export const agentState = { healthy: true };
+export const agentState = { healthy: true, delayMs: 0, onCheck: null };
 const healthServer = http.createServer((req, res) => {
-  res.writeHead(agentState.healthy ? 200 : 503, { 'content-type': 'application/json' });
-  res.end(JSON.stringify({ ok: agentState.healthy }));
+  agentState.onCheck?.();
+  setTimeout(() => {
+    res.writeHead(agentState.healthy ? 200 : 503, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ ok: agentState.healthy }));
+  }, agentState.delayMs);
 });
 await new Promise((r) => healthServer.listen(0, r));
 process.env.AI_AGENT_HEALTH_URL = `http://127.0.0.1:${healthServer.address().port}/health`;
@@ -45,6 +48,8 @@ registerLookupJobs();
 registerCallJobs();
 // Tests run at any hour: open the calling window fully unless a test narrows it.
 setSetting('calling_window', { days: [0, 1, 2, 3, 4, 5, 6], start: '00:00', end: '24:00' });
+// Many test calls stay "live" in the fake network; per-campaign limits are what most tests check.
+setSetting('max_concurrent_ai_calls', 20);
 
 /** Fake Twilio REST client that records every call. */
 export const twilioLog = [];
@@ -118,10 +123,10 @@ export async function twilioPost(base, path, params) {
 export async function agentReq(base, method, path, body) {
   const { signRequest } = await import('../server/agentLink.js');
   const raw = body === undefined ? '' : JSON.stringify(body);
-  const { ts, signature } = signRequest(method, path, raw);
+  const { ts, signature, nonce } = signRequest(method, path, raw);
   const res = await fetch(base + path, {
     method,
-    headers: { 'content-type': 'application/json', 'x-kanyou-timestamp': ts, 'x-kanyou-signature': signature },
+    headers: { 'content-type': 'application/json', 'x-kanyou-timestamp': ts, 'x-kanyou-signature': signature, 'x-kanyou-nonce': nonce },
     body: method === 'GET' ? undefined : raw,
   });
   return { status: res.status, json: await res.json().catch(() => null) };

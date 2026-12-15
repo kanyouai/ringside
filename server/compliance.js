@@ -24,7 +24,7 @@ export function tpsState(lead, at = new Date()) {
  * Hard blocks (DNC, invalid number, AI without consent) can never be overridden.
  * `override` lifts overridable blocks for human calls only — the caller must audit it.
  */
-export function checkCall(lead, mode, { override = false, at = new Date(), window } = {}) {
+export function checkCall(lead, mode, { override = false, at = new Date(), window, tz = config.defaultTimezone } = {}) {
   const blocks = [];
   const add = (code, message, overridable = false) => blocks.push({ code, message, overridable });
 
@@ -41,8 +41,8 @@ export function checkCall(lead, mode, { override = false, at = new Date(), windo
   if (tps === 'stale') add('tps_stale', `TPS check is older than ${getSetting('tps_max_age_days')} days.`, mode === 'human');
 
   const win = window || getSetting('calling_window');
-  if (!inWindow(at, config.defaultTimezone, win)) {
-    add('outside_window', `Outside the calling window (${win.start}–${win.end} UK time).`, mode === 'human');
+  if (!inWindow(at, tz, win)) {
+    add('outside_window', `Outside the calling window (${win.start}–${win.end}, ${tz}).`, mode === 'human');
   }
 
   const active = override ? blocks.filter((b) => !b.overridable) : blocks;

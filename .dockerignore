@@ -10,3 +10,6 @@ scripts
 .playwright-mcp
 *.md
 sample_leads.csv
+docs
+.github
+release

@@ -34,6 +34,15 @@ export function onAct(root, handlers, type = 'click') {
 
 // ── Icons (24px stroke icons) ─────────────────────────────
 const P = {
+  wave: '<path stroke-width="2.6" d="M3 10v4M7.5 6v12M12 3v18M16.5 7v10M21 10v4"/>',
+  skills: '<path d="m12 3 2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4ZM20 2v4m-2-2h4"/>',
+  plug: '<path d="m15 2 2 2-4 4m7-1 2 2m-2-2-4 4M9 6l9 9M10 7l-3 3a5 5 0 0 0 7 7l3-3M7 17l-5 5"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  setup: '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
+  users: '<circle cx="9" cy="8" r="4"/><path d="M2 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M16 4a4 4 0 0 1 0 8m2 3q4 1 4 6"/>',
+  campaign: '<path d="M3 10h4l13-6v16L7 14H3zM7 10v4l2 7H6l-2-7"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18"/>',
+  copy: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h1"/>',
   dashboard: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
   lists: '<path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/>',
   phone: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>',
@@ -120,7 +129,8 @@ export function openModal({ title, sub, body, foot, size = '', onMount, drawer =
   overlay.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', close));
   const el = overlay.firstElementChild;
   onMount?.(el, close);
-  setTimeout(() => el.querySelector('[autofocus], input:not([type=hidden]), textarea, select')?.focus(), 30);
+  // Drawers are mostly for reading: focus the close button so the content starts at the top.
+  setTimeout(() => (drawer ? el.querySelector('[data-close]') : el.querySelector('[autofocus], input:not([type=hidden]), textarea, select'))?.focus(), 30);
   return { el, close };
 }
 
@@ -151,13 +161,27 @@ export const OUTCOMES = [
   { key: 'wrong_number', label: 'Wrong number', tone: 'bad' },
   { key: 'not_interested', label: 'Not interested' },
   { key: 'callback', label: 'Call back later' },
-  { key: 'interested', label: 'Interested – send preview', tone: 'good' },
+  { key: 'interested', label: 'Interested – send follow-up', tone: 'good' },
   { key: 'meeting_booked', label: 'Meeting booked', tone: 'good' },
   { key: 'dnc', label: 'Do not call', tone: 'bad' },
 ];
-const EXTRA = { missed: 'Missed inbound', failed: 'Failed' };
+const EXTRA = { missed: 'Missed inbound', failed: 'Failed', meeting_requested: 'Meeting requested (to confirm)' };
 export const outcomeLabel = (k) => OUTCOMES.find((o) => o.key === k)?.label || EXTRA[k] || (k ? k.replace(/_/g, ' ') : '—');
-export const outcomeTag = (k) => (k ? html`<span class="badge plain ${k === 'interested' || k === 'meeting_booked' ? 'ready' : k === 'dnc' || k === 'wrong_number' ? 'invalid' : k === 'callback' ? 'needs_tps' : ''}">${outcomeLabel(k)}</span>` : html`<span class="muted">—</span>`);
+const GOOD = ['interested', 'meeting_booked', 'meeting_requested'];
+export const outcomeTag = (k) => (k ? html`<span class="badge plain ${GOOD.includes(k) ? 'ready' : k === 'dnc' || k === 'wrong_number' ? 'invalid' : k === 'callback' ? 'needs_tps' : ''}">${outcomeLabel(k)}</span>` : html`<span class="muted">—</span>`);
+
+/** Who decided the business outcome. AI outcomes are inferences, not confirmed facts. */
+export const sourceTag = (src) => (src === 'ai' ? html`<span class="badge plain src-ai" title="The AI inferred this from the conversation. Check the transcript before relying on it.">AI-inferred</span>`
+  : src === 'human' ? html`<span class="badge plain" title="Set by a person">Set by a person</span>`
+    : src === 'system' ? html`<span class="badge plain" title="Set automatically from the call status">Automatic</span>` : '');
+
+/** Telephony status: what happened on the phone line (separate from the business outcome). */
+export const CALL_STATUS = {
+  prepared: 'Not connected', queued: 'Queued', initiated: 'Dialing', ringing: 'Ringing', 'in-progress': 'In progress',
+  completed: 'Completed', busy: 'Busy', 'no-answer': 'No answer', failed: 'Failed', canceled: 'Canceled', needs_review: 'Needs review',
+};
+export const LIVE_STATUSES = ['queued', 'initiated', 'ringing', 'in-progress'];
+export const statusTag = (s) => html`<span class="badge plain ${s === 'needs_review' ? 'needs_tps' : s === 'failed' ? 'invalid' : ''}">${LIVE_STATUSES.includes(s) ? html`<span class="dot live"></span>` : ''}${CALL_STATUS[s] || s}</span>`;
 
 export const LEAD_STATUS = {
   new: 'New', called: 'Called', callback: 'Call back', interested: 'Interested', meeting: 'Meeting booked',

@@ -11,7 +11,7 @@ export const SECRET_FIELDS = [
   { key: 'TWILIO_API_KEY_SID', group: 'twilio', label: 'API key SID', hint: 'SK… — for browser calls' },
   { key: 'TWILIO_API_KEY_SECRET', group: 'twilio', label: 'API key secret', secret: true },
   { key: 'TWILIO_TWIML_APP_SID', group: 'twilio', label: 'TwiML App SID', hint: 'AP… — Voice URL must be APP_URL/twilio/voice' },
-  { key: 'TWILIO_CALLER_ID', group: 'twilio', label: 'Your UK number (caller ID)', hint: '+447…' },
+  { key: 'TWILIO_CALLER_ID', group: 'twilio', label: 'Your Twilio number (caller ID)', hint: '+44…, +1… (or choose it under Set up)' },
 
   { key: 'AI_AGENT_MODE', group: 'agent', label: 'Connection mode', options: ['stream', 'sip'] },
   { key: 'AI_AGENT_WS_URL', group: 'agent', label: 'Agent WebSocket URL', hint: 'wss://agent.yourdomain/twilio-stream' },
@@ -45,14 +45,14 @@ export const AGENT_KEYS = SECRET_FIELDS.filter((f) => ['llm', 'stt', 'tts'].incl
 
 const encKey = () => crypto.createHash('sha256').update(`${process.env.SESSION_SECRET || 'dev-only-insecure-secret'}:kanyou-secrets:v1`).digest();
 
-function encrypt(text) {
+export function encrypt(text) {
   const iv = crypto.randomBytes(12);
   const c = crypto.createCipheriv('aes-256-gcm', encKey(), iv);
   const data = Buffer.concat([c.update(String(text), 'utf8'), c.final()]);
   return [iv, c.getAuthTag(), data].map((b) => b.toString('base64')).join('.');
 }
 
-function decrypt(blob) {
+export function decrypt(blob) {
   try {
     const [iv, tag, data] = blob.split('.').map((s) => Buffer.from(s, 'base64'));
     const d = crypto.createDecipheriv('aes-256-gcm', encKey(), iv);
@@ -67,6 +67,9 @@ function stored(key) {
   const row = one('SELECT value_enc FROM secrets WHERE key = ?', key);
   return row ? decrypt(row.value_enc) : null;
 }
+
+/** The value saved in the app only (not .env), or null. */
+export const storedSecret = (key) => stored(key);
 
 /** App value if saved, otherwise .env, otherwise ''. */
 export function getSecret(key) {

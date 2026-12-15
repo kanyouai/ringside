@@ -3,6 +3,7 @@
 import crypto from 'node:crypto';
 import { config } from './config.js';
 import { agentMode } from './settings.js';
+import { run } from './db.js';
 
 const secret = () => config.agent.sharedSecret;
 const hmac = (data) => crypto.createHmac('sha256', secret()).update(data).digest('hex');
@@ -12,9 +13,13 @@ function safeEqual(a, b) {
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 }
 
-/** Signature the agent must send: hex HMAC-SHA256 of `${ts}.${METHOD}.${path}.${rawBody}`. */
-export function signRequest(method, path, body = '', ts = Math.floor(Date.now() / 1000)) {
-  return { ts: String(ts), signature: hmac(`${ts}.${method.toUpperCase()}.${path}.${body}`) };
+/**
+ * Signature the agent must send: hex HMAC-SHA256 of `${ts}.${nonce}.${METHOD}.${path}.${rawBody}`
+ * with a random nonce in X-Kanyou-Nonce (recommended), or `${ts}.${METHOD}.${path}.${rawBody}` without one.
+ */
+export function signRequest(method, path, body = '', ts = Math.floor(Date.now() / 1000), nonce = crypto.randomBytes(12).toString('hex')) {
+  const base = nonce ? `${ts}.${nonce}.` : `${ts}.`;
+  return { ts: String(ts), nonce: nonce || '', signature: hmac(`${base}${method.toUpperCase()}.${path}.${body}`) };
 }
 
 /** Express middleware for /api/agent/* — rejects unsigned, stale or tampered requests. */
@@ -24,10 +29,20 @@ export function verifyAgent(req, res, next) {
   const sig = req.get('x-kanyou-signature') || '';
   if (!ts || Math.abs(Date.now() / 1000 - ts) > 300) return res.status(401).json({ error: 'Missing or stale timestamp' });
   const raw = req.rawBody ? req.rawBody.toString('utf8') : '';
-  const expected = hmac(`${ts}.${req.method}.${req.originalUrl}.${raw}`);
+  const nonce = String(req.get('x-kanyou-nonce') || '').slice(0, 100);
+  const expected = hmac(`${ts}.${nonce ? `${nonce}.` : ''}${req.method}.${req.originalUrl}.${raw}`);
   if (!safeEqual(sig, expected)) return res.status(401).json({ error: 'Bad signature' });
+  // Replay protection for writes: each nonce (or, without one, each signature) is accepted
+  // once within the 5-minute window. GETs are read-only and may legitimately repeat.
+  if (req.method === 'GET') return next();
+  const t = Date.now();
+  if (t - lastNoncePurge > 60_000) { run('DELETE FROM agent_nonces WHERE expires_at < ?', t); lastNoncePurge = t; }
+  if (run('INSERT OR IGNORE INTO agent_nonces (sig, expires_at) VALUES (?, ?)', nonce ? `n:${nonce}` : sig, t + 600_000).changes !== 1) {
+    return res.status(409).json({ error: 'Replayed request' });
+  }
   next();
 }
+let lastNoncePurge = 0;
 
 /** Short-lived token passed to the agent as a Stream <Parameter> so it can trust the WebSocket. */
 export function streamToken(callId, ttlSec = 3600) {
@@ -44,6 +59,7 @@ export function verifyStreamToken(callId, token) {
 let lastHealth = { ok: false, at: 0, detail: 'not checked' };
 
 export async function agentHealth({ maxAgeMs = 5000 } = {}) {
+  if (config.demoMode) return { ok: true, at: Date.now(), detail: { demo: true, providers: { stt: 'simulated', llm: 'simulated', tts: 'simulated' } } };
   if (Date.now() - lastHealth.at < maxAgeMs) return lastHealth;
   if (!config.agent.healthUrl) {
     lastHealth = { ok: false, at: Date.now(), detail: 'AI_AGENT_HEALTH_URL is not set' };

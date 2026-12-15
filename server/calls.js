@@ -3,9 +3,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { one, all, run, insert, update, now, tx } from './db.js';
-import { config } from './config.js';
+import { config, twilioConfigured } from './config.js';
 import { getSetting, callerId } from './settings.js';
-import { checkCall } from './compliance.js';
+import { checkCall, isDnc } from './compliance.js';
+import { agentSnapshot } from './agentProfile.js';
 import { audit } from './audit.js';
 import { broadcast } from './events.js';
 import { tw, publicUrl, identityFor } from './twilio.js';
@@ -24,13 +25,20 @@ export const OUTCOMES = {
   callback: { label: 'Call back later', leadStatus: 'callback' },
   interested: { label: 'Interested – send preview', leadStatus: 'interested' },
   meeting_booked: { label: 'Meeting booked', leadStatus: 'meeting' },
+  meeting_requested: { label: 'Meeting requested (to confirm)', leadStatus: 'interested' },
   dnc: { label: 'Do not call', leadStatus: 'dnc' },
   missed: { label: 'Missed inbound', leadStatus: null },
   failed: { label: 'Failed', leadStatus: 'called' },
 };
 
 export const ACTIVE_STATUSES = ['queued', 'initiated', 'ringing', 'in-progress'];
-const ENDED = ['completed', 'busy', 'no-answer', 'failed', 'canceled'];
+export const ENDED = ['completed', 'busy', 'no-answer', 'failed', 'canceled'];
+/** Call creation timed out or the server restarted mid-request: a person must check before it is retried. */
+export const REVIEW = 'needs_review';
+
+// Telephony status only moves forward. Late or duplicate Twilio callbacks can't move it back.
+const RANK = { prepared: 0, queued: 1, [REVIEW]: 1, initiated: 2, ringing: 3, 'in-progress': 4 };
+for (const s of ENDED) RANK[s] = 5;
 
 export const getCall = (id) => one('SELECT * FROM calls WHERE id = ?', id);
 
@@ -40,8 +48,13 @@ export function emitCall(callId) {
 }
 
 export function publicCall(c) {
-  const { ai_analysis_json, ...rest } = c;
-  return { ...rest, has_recording: Boolean(c.recording_path), analysis: ai_analysis_json ? JSON.parse(ai_analysis_json) : null };
+  const { ai_analysis_json, agent_snapshot_json, recording_path, ...rest } = c;
+  let agentVersion = null;
+  try { agentVersion = agent_snapshot_json ? JSON.parse(agent_snapshot_json).version : null; } catch { /* old row */ }
+  return {
+    ...rest, has_recording: Boolean(recording_path), agent_config_version: agentVersion,
+    analysis: ai_analysis_json ? JSON.parse(ai_analysis_json) : null,
+  };
 }
 
 // ── Presence: which logged-in users have a registered browser phone ────
@@ -98,17 +111,32 @@ export function claimPreparedCall(callId, fromIdentity, callSid) {
  * opts: { campaignId, window, isTest, to, user }
  */
 export async function startAiCall(lead, opts = {}) {
+  if (getSetting('ai_calls_stopped')) return { error: 'AI calling is stopped for the whole app (Campaigns → Resume AI calling).', stopped: true };
   if (!opts.isTest) {
-    const check = checkCall(lead, 'ai', { window: opts.window });
+    const check = checkCall(lead, 'ai', { window: opts.window, tz: opts.tz });
     if (!check.ok) return { error: 'Call blocked', blocks: check.blocks };
+  } else if (isDnc(opts.to)) {
+    return { error: 'Call blocked', blocks: [{ code: 'dnc', message: 'This number is on your Do-not-call list.' }] };
   }
   const health = await agentHealth({ maxAgeMs: 0 });
   if (!health.ok) return { error: `AI agent is not healthy: ${typeof health.detail === 'string' ? health.detail : 'unhealthy'}`, agentDown: true };
 
+  // The health check took time: re-read the lead and run every rule again right before dialing,
+  // so an opt-out or consent change made in the meantime is honoured.
+  if (getSetting('ai_calls_stopped')) return { error: 'AI calling has been stopped.', stopped: true };
+  if (opts.isTest && isDnc(opts.to)) return { error: 'This number is on the Do-not-call list.' };
+  if (!opts.isTest && lead.id) {
+    lead = one('SELECT * FROM leads WHERE id = ?', lead.id);
+    const check = lead ? checkCall(lead, 'ai', { window: opts.window, tz: opts.tz }) : { ok: false, blocks: [{ code: 'deleted', message: 'Lead deleted' }] };
+    if (!check.ok) return { error: 'Call blocked', blocks: check.blocks };
+  }
+
   const to = opts.to || lead.phone_e164;
+  const snapshot = agentSnapshot();
   const callId = insert('calls', {
     lead_id: lead.id ?? null, campaign_id: opts.campaignId ?? null, mode: 'ai', direction: 'outbound',
     status: 'queued', from_number: callerId(), to_number: to, is_test: opts.isTest ? 1 : 0,
+    agent_snapshot_json: JSON.stringify(snapshot),
     created_by: opts.user?.id ?? null, created_at: now(),
   });
   const leaveMessage = getSetting('voicemail_action') === 'leave_message';
@@ -122,13 +150,29 @@ export async function startAiCall(lead, opts = {}) {
       recordingStatusCallback: publicUrl('/twilio/recording'), recordingStatusCallbackEvent: ['completed'],
       machineDetection: leaveMessage ? 'DetectMessageEnd' : 'Enable',
       timeout: 25,
+      // Hard stop at the carrier, in case the agent never hangs up.
+      timeLimit: snapshot.maxCallSeconds + 30,
     });
-    update('calls', callId, { twilio_call_sid: c.sid, status: 'initiated', started_at: now() });
+    const fresh = getCall(callId);
+    // A status callback may have arrived first and already moved the call on.
+    update('calls', callId, {
+      twilio_call_sid: c.sid, started_at: fresh.started_at || now(),
+      ...(RANK[fresh.status] < RANK.initiated ? { status: 'initiated' } : {}),
+    });
     if (lead.id) run('UPDATE leads SET attempts = attempts + 1, last_called_at = ? WHERE id = ?', now(), lead.id);
   } catch (err) {
-    update('calls', callId, { status: 'failed', ended_at: now(), outcome: 'failed', notes: `Twilio error: ${err.message}` });
+    // A 4xx from Twilio means the request was rejected: no call exists. Anything else
+    // (timeout, network error, 5xx) leaves us unsure, so never retry it automatically.
+    const rejected = Number.isInteger(err.status) && err.status >= 400 && err.status < 500;
+    if (rejected) {
+      update('calls', callId, { status: 'failed', ended_at: now(), finalized_at: now(), outcome: 'failed', outcome_source: 'system', error: `Twilio rejected the call: ${err.message}` });
+      emitCall(callId);
+      return { error: `Twilio could not place the call: ${err.message}`, callId };
+    }
+    update('calls', callId, { status: REVIEW, error: `No reply from Twilio (${err.message}). The call may or may not have been placed; it will not be retried automatically.` });
+    if (lead.id) run('UPDATE leads SET attempts = attempts + 1, last_called_at = ? WHERE id = ?', now(), lead.id);
     emitCall(callId);
-    return { error: `Twilio could not place the call: ${err.message}`, callId };
+    return { error: 'Twilio did not confirm the call. It is marked for review and will not be retried automatically.', callId, ambiguous: true };
   }
   emitCall(callId);
   return { callId };
@@ -140,22 +184,29 @@ export function applyTwilioStatus(callId, p) {
   const call = getCall(callId);
   if (!call) return;
   const status = p.CallStatus;
+  if (!(status in RANK)) return;
   const patch = {};
-  if (p.CallSid && p.CallSid !== call.twilio_call_sid && p.ParentCallSid) patch.child_call_sid = p.CallSid;
+  if (p.CallSid && p.ParentCallSid && p.CallSid !== call.twilio_call_sid) patch.child_call_sid = p.CallSid;
+  // A call we marked for review: Twilio's own callback proves it exists, so adopt its SID.
+  if (p.CallSid && !p.ParentCallSid && !call.twilio_call_sid) patch.twilio_call_sid = p.CallSid;
   if (p.AnsweredBy) patch.answered_by = p.AnsweredBy;
   if (status === 'in-progress' && !call.answered_at) patch.answered_at = now();
-  if (!ENDED.includes(call.status)) patch.status = status;
+  if (RANK[status] > (RANK[call.status] ?? -1)) patch.status = status;
   if (ENDED.includes(status)) {
     patch.ended_at = call.ended_at || now();
-    if (p.CallDuration) patch.duration_sec = Number(p.CallDuration);
+    if (p.CallDuration && !call.duration_sec) patch.duration_sec = Number(p.CallDuration);
   }
-  update('calls', call.id, patch);
+  if (Object.keys(patch).length) update('calls', call.id, patch);
   if (ENDED.includes(status)) finalizeCall(call.id, status);
   emitCall(call.id);
 }
 
-/** When a call ends: fill automatic outcomes, cost, campaign retries. */
+/**
+ * When a call ends: fill automatic outcomes, cost, campaign retries.
+ * Runs once per call, however many "completed" callbacks Twilio sends.
+ */
 export function finalizeCall(callId, twStatus) {
+  if (run('UPDATE calls SET finalized_at = ? WHERE id = ? AND finalized_at IS NULL', now(), callId).changes !== 1) return;
   const call = getCall(callId);
   if (!call) return;
   const patch = {};
@@ -207,7 +258,7 @@ export function applyOutcome(callId, outcome, opts = {}) {
   const call = getCall(callId);
   if (!call) throw new Error('Call not found');
   tx(() => {
-    const patch = { outcome };
+    const patch = { outcome, outcome_source: opts.source || (opts.system ? 'system' : 'human') };
     if (opts.notes !== undefined) patch.notes = opts.notes;
     update('calls', callId, patch);
     if (!call.lead_id) return;
@@ -229,48 +280,62 @@ export function applyOutcome(callId, outcome, opts = {}) {
 }
 
 // ── Agent results (POST /api/agent/result) ─────────────────────────────
+// Agent outcomes are AI-inferred. A "meeting" from the agent is only a request: nothing
+// is booked until a person confirms it, so it maps to meeting_requested.
 const AGENT_OUTCOME_MAP = {
   interested: 'interested', send_preview: 'interested', preview_sent: 'interested',
-  meeting: 'meeting_booked', meeting_booked: 'meeting_booked', booked: 'meeting_booked',
+  meeting: 'meeting_requested', meeting_booked: 'meeting_requested', booked: 'meeting_requested', meeting_requested: 'meeting_requested',
   callback: 'callback', call_back: 'callback', call_back_later: 'callback',
   not_interested: 'not_interested', no: 'not_interested',
   voicemail: 'voicemail', no_answer: 'no_answer', busy: 'busy',
   wrong_number: 'wrong_number', dnc: 'dnc', do_not_call: 'dnc',
 };
 
+/** Map an agent result to one of our outcomes, or null if it isn't one we recognise. */
 export function mapAgentOutcome(r) {
-  if (r.do_not_call) return 'dnc';
-  if (r.meeting_time) return 'meeting_booked';
+  if (r.do_not_call === true) return 'dnc';
   const key = String(r.outcome || '').toLowerCase().replace(/[\s-]+/g, '_');
   if (AGENT_OUTCOME_MAP[key]) return AGENT_OUTCOME_MAP[key];
-  if (r.callback_time) return 'callback';
-  if (r.interested) return 'interested';
-  return key ? 'not_interested' : null;
+  if (validTime(r.meeting_time)) return 'meeting_requested';
+  if (validTime(r.callback_time)) return 'callback';
+  if (r.interested === true) return 'interested';
+  return null; // unknown: leave it for a person to set
 }
+
+const validTime = (v) => typeof v === 'string' && !Number.isNaN(new Date(v).getTime());
+const str = (v, n) => (typeof v === 'string' ? v.slice(0, n) : null);
+const EMAIL = /^[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s]{2,}$/;
 
 export function applyAgentResult(r) {
   const call = getCall(Number(r.callId));
   if (!call) return { error: 'Unknown callId', status: 404 };
+  if (call.mode !== 'ai') return { error: 'Not an AI call', status: 409 };
+  // One result per call. A retried or replayed POST changes nothing.
+  if (run('UPDATE calls SET result_at = ? WHERE id = ? AND result_at IS NULL', now(), call.id).changes !== 1) {
+    return { ok: true, duplicate: true, outcome: call.outcome };
+  }
+  const email = typeof r.email === 'string' && EMAIL.test(r.email.trim()) ? r.email.trim() : null;
   const analysis = {
-    outcome_raw: r.outcome ?? null, interested: r.interested ?? null, email: r.email ?? null,
-    callback_time: r.callback_time ?? null, do_not_call: Boolean(r.do_not_call),
-    meeting_time: r.meeting_time ?? null, cost_estimate: Number(r.cost_estimate || 0),
-    latency_ms: r.latency_ms ?? undefined,
+    outcome_raw: str(r.outcome, 50), interested: typeof r.interested === 'boolean' ? r.interested : null, email,
+    callback_time: validTime(r.callback_time) ? r.callback_time : null, do_not_call: r.do_not_call === true,
+    meeting_time: validTime(r.meeting_time) ? r.meeting_time : null,
+    cost_estimate: Math.max(0, Number(r.cost_estimate) || 0),
+    latency_ms: Array.isArray(r.latency_ms) ? r.latency_ms.filter(Number.isFinite).slice(0, 200) : undefined,
   };
   const transcript = Array.isArray(r.transcript)
-    ? r.transcript.map((t) => `${t.role === 'user' || t.speaker === 'caller' ? 'Lead' : 'Agent'}: ${t.text}`).join('\n')
-    : r.transcript ?? call.transcript;
+    ? r.transcript.slice(0, 500).map((t) => `${t.role === 'user' || t.speaker === 'caller' ? 'Lead' : 'Agent'}: ${String(t.text ?? '').slice(0, 2000)}`).join('\n')
+    : str(r.transcript, 100_000) ?? call.transcript;
   update('calls', call.id, {
-    transcript: transcript || null, summary: r.summary || null,
+    transcript: transcript || null, summary: str(r.summary, 2000),
     ai_analysis_json: JSON.stringify(analysis),
   });
   const outcome = mapAgentOutcome(r);
-  let callbackAt = null;
-  if (r.callback_time) {
-    const d = new Date(r.callback_time);
-    callbackAt = Number.isNaN(d.getTime()) ? null : d.toISOString();
+  const callbackAt = analysis.callback_time ? new Date(analysis.callback_time).toISOString() : null;
+  // A person's outcome always wins over the AI's guess.
+  const fresh = getCall(call.id);
+  if (outcome && (outcome === 'dnc' || fresh.outcome_source !== 'human')) {
+    applyOutcome(call.id, outcome, { callbackAt, email: email || undefined, source: 'ai', system: true, notes: str(r.summary, 2000) || undefined });
   }
-  if (outcome) applyOutcome(call.id, outcome, { callbackAt, email: r.email || undefined, system: true, notes: r.summary || undefined });
   if (call.ended_at) {
     // Result arrived after the status callback: refresh the cost with the agent's share.
     const fresh = getCall(call.id);
@@ -282,11 +347,19 @@ export function applyAgentResult(r) {
 }
 
 // ── SMS ────────────────────────────────────────────────────────────────
+/**
+ * Imported contact values go into prompts and texts, so treat them as untrusted:
+ * one line, no braces or angle brackets, and short.
+ */
+export function safeValue(v, max = 120) {
+  return String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/[{}<>`]/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
 export function fillTemplate(body, lead) {
   const map = {
-    business: lead?.business || 'your business', name: lead?.contact_name || 'there',
-    reviews: lead?.reviews ?? '', preview: lead?.preview_url || '', city: lead?.city || '',
-    website: lead?.website || '', niche: lead?.niche || '',
+    business: safeValue(lead?.business) || 'your business', name: safeValue(lead?.contact_name, 60) || 'there',
+    reviews: safeValue(lead?.reviews, 10), preview: safeValue(lead?.preview_url, 300), city: safeValue(lead?.city, 60),
+    website: safeValue(lead?.website, 300), niche: safeValue(lead?.niche, 60),
   };
   return String(body || '').replace(/\{(\w+)\}/g, (m, k) => (k in map ? map[k] : m));
 }
@@ -302,7 +375,8 @@ export async function sendSms(leadId, { body, templateId, callId, sentBy }) {
     const t = templates.find((x) => x.id === (templateId || getSetting('default_sms_template'))) || templates[0];
     body = fillTemplate(t?.body, lead);
   }
-  const msg = await tw().messages.create({ to: lead.phone_e164, from: callerId(), body });
+  if (!String(body || '').trim()) throw new PermanentError('The text message is empty');
+  const msg = await tw().messages.create({ to: lead.phone_e164, from: callerId(), body: String(body).slice(0, 1000) });
   const id = insert('messages', {
     lead_id: lead.id, call_id: callId ?? null, direction: 'outbound', to_number: lead.phone_e164,
     from_number: callerId(), body, twilio_sid: msg.sid, status: msg.status, sent_by: sentBy || null, created_at: now(),
@@ -343,9 +417,13 @@ export function recordingFile(callId) {
   return path.join(config.recordingsDir, `${callId}.mp3`);
 }
 
+/** Only Twilio's own API host gets our credentials. */
+export const isTwilioRecordingUrl = (u) => /^https:\/\/api\.twilio\.com\/[\w/.-]+$/.test(String(u || '')) && !String(u).includes('..');
+
 async function downloadRecording({ callId, recordingSid, recordingUrl, duration }) {
   const call = getCall(callId);
   if (!call) throw new PermanentError('call gone');
+  if (!isTwilioRecordingUrl(recordingUrl)) throw new PermanentError('Recording URL is not on api.twilio.com; refusing to send credentials');
   const res = await fetch(`${recordingUrl}.mp3`, {
     headers: { Authorization: 'Basic ' + Buffer.from(`${config.twilio.accountSid}:${config.twilio.authToken}`).toString('base64') },
   });
@@ -385,17 +463,82 @@ async function retentionJob() {
       update('calls', c.id, { recording_path: null });
     }
   }
-  // Calls stuck "live" for over 2 hours never got a final callback — close them.
-  const stale = new Date(Date.now() - 2 * 3600_000).toISOString();
-  run(`UPDATE calls SET status = 'completed', ended_at = COALESCE(ended_at, ?) WHERE status IN ('prepared','queued','initiated','ringing','in-progress') AND created_at < ?`, now(), stale);
+  const tDays = Number(getSetting('transcript_retention_days') || 0);
+  if (tDays > 0) {
+    run(`UPDATE calls SET transcript = NULL, summary = NULL, ai_analysis_json = NULL
+         WHERE created_at < ? AND (transcript IS NOT NULL OR summary IS NOT NULL)`, new Date(Date.now() - tDays * 86400_000).toISOString());
+  }
+  // Browser calls prepared but never connected.
+  run(`UPDATE calls SET status = 'canceled', ended_at = COALESCE(ended_at, ?), finalized_at = COALESCE(finalized_at, ?)
+       WHERE status = 'prepared' AND created_at < ?`, now(), now(), new Date(Date.now() - 3600_000).toISOString());
   enqueue('retention', {}, new Date(Date.now() + 6 * 3600_000));
+}
+
+/**
+ * After a restart: an AI call still 'queued' with no Twilio SID was mid-request when the
+ * process stopped. Twilio may have placed it, so it goes to review instead of being retried.
+ */
+export function recoverCallsOnStartup() {
+  const r = run(`UPDATE calls SET status = ?, error = 'The server stopped while this call was being placed. It may or may not have been placed.'
+                 WHERE mode = 'ai' AND status = 'queued' AND twilio_call_sid IS NULL`, REVIEW);
+  return r.changes;
+}
+
+/**
+ * Reconcile calls against Twilio: adopt the SID of calls marked for review when exactly one
+ * matching call exists, and close live calls whose final callback never arrived.
+ */
+export async function reconcileCalls() {
+  if (!twilioConfigured()) return;
+  for (const c of all('SELECT * FROM calls WHERE status = ? AND twilio_call_sid IS NULL AND created_at < ?', REVIEW, new Date(Date.now() - 60_000).toISOString())) {
+    let found;
+    try {
+      found = await tw().calls.list({ to: c.to_number, from: c.from_number, startTimeAfter: new Date(new Date(c.created_at) - 120_000), limit: 5 });
+    } catch (e) { console.warn(`[reconcile] call ${c.id}: ${e.message}`); continue; }
+    const unknown = found.filter((x) => !one('SELECT 1 FROM calls WHERE twilio_call_sid = ?', x.sid));
+    if (unknown.length === 1) {
+      const x = unknown[0];
+      update('calls', c.id, { twilio_call_sid: x.sid, error: `${c.error || ''} Reconciled: Twilio has this call (${x.sid}).`.trim(), started_at: c.started_at || now() });
+      update('calls', c.id, { status: 'initiated' });
+      applyTwilioStatus(c.id, { CallSid: x.sid, CallStatus: x.status, CallDuration: x.duration });
+    } else if (unknown.length > 1) {
+      update('calls', c.id, { error: 'Several matching calls found at Twilio. Check the Twilio console.' });
+    } else if (Date.now() - new Date(c.created_at) > 15 * 60_000 && !String(c.error || '').includes('No matching call')) {
+      update('calls', c.id, { error: `${c.error || ''} No matching call found at Twilio after 15 minutes. Check the Twilio console before calling this contact again.`.trim() });
+      emitCall(c.id);
+    }
+  }
+  const marks = ACTIVE_STATUSES.map(() => '?').join(',');
+  for (const c of all(`SELECT * FROM calls WHERE status IN (${marks}) AND twilio_call_sid IS NOT NULL AND created_at < ?`, ...ACTIVE_STATUSES, new Date(Date.now() - 10 * 60_000).toISOString())) {
+    try {
+      const x = await tw().calls(c.twilio_call_sid).fetch();
+      if (ENDED.includes(x.status)) applyTwilioStatus(c.id, { CallSid: c.twilio_call_sid, CallStatus: x.status, CallDuration: x.duration });
+    } catch (e) { console.warn(`[reconcile] call ${c.id}: ${e.message}`); }
+  }
+}
+
+async function reconcileJob() {
+  try { await reconcileCalls(); } finally { enqueue('reconcile', {}, new Date(Date.now() + 2 * 60_000)); }
+}
+
+/** Hang up every live AI call (the separate "end active calls" control). */
+export async function endActiveAiCalls() {
+  const marks = ACTIVE_STATUSES.map(() => '?').join(',');
+  const live = all(`SELECT id FROM calls WHERE mode = 'ai' AND status IN (${marks})`, ...ACTIVE_STATUSES);
+  let ended = 0;
+  for (const c of live) {
+    try { const r = await hangupCall(c.id); if (r.ok) ended++; } catch (e) { console.warn(`[stop] call ${c.id}: ${e.message}`); }
+  }
+  return { live: live.length, ended };
 }
 
 export function registerCallJobs() {
   registerJob('recording', downloadRecording, { concurrency: 2, maxAttempts: 6, backoffMs: 5000 });
   registerJob('transcribe', transcribeJob, { concurrency: 1, maxAttempts: 3, backoffMs: 30_000 });
   registerJob('retention', retentionJob, { concurrency: 1, maxAttempts: 1 });
+  registerJob('reconcile', reconcileJob, { concurrency: 1, maxAttempts: 1 });
   if (!one("SELECT 1 FROM jobs WHERE type = 'retention' AND status = 'queued'")) enqueue('retention', {});
+  if (!one("SELECT 1 FROM jobs WHERE type = 'reconcile' AND status = 'queued'")) enqueue('reconcile', {}, new Date(Date.now() + 60_000));
 }
 
 export function leadForCall(call) {

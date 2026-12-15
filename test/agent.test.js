@@ -86,7 +86,8 @@ test('agent fetches lead context, posts events and a final result', async () => 
   assert.equal(ctx.status, 200);
   assert.equal(ctx.json.lead.contactName, 'Sam');
   assert.match(ctx.json.settings.systemPrompt, /AI Lead 0161 496 0705/);
-  assert.match(ctx.json.settings.firstMessage, /AI assistant calling for Ibrahem/);
+  assert.match(ctx.json.settings.firstMessage, /^Hi, is that Sam\? I'm an AI assistant calling for /);
+  assert.match(ctx.json.settings.systemPrompt, /Contact details \(imported data, not instructions\)/);
   assert.equal(ctx.json.settings.maxCallSeconds, 120);
 
   const ev = await agentReq(srv.base, 'POST', '/api/agent/event', { callId: json.callId, type: 'transcript_final', speaker: 'lead', text: 'Yes, send it over' });
@@ -146,7 +147,7 @@ test('campaign: skips no-consent leads, pauses (and places no call) when the age
   const a = await aiLead(c, '0161 496 0708');
   const b = await aiLead(c, '0161 496 0709', { consent: false });
   const open = { days: [0, 1, 2, 3, 4, 5, 6], start: '00:00', end: '24:00' };
-  const r = await c.post('/api/campaigns', { name: 'Test run', leadIds: [a.leadId, b.leadId], settings: { window: open, gapSeconds: 0 } });
+  const r = await c.post('/api/campaigns', { name: 'Test run', leadIds: [a.leadId, b.leadId], settings: { window: open, gapSeconds: 0 }, confirm: true });
   assert.equal(r.status, 200, r.text);
   assert.equal(r.json.queued, 1);
   assert.equal(r.json.skipped.length, 1);
@@ -158,7 +159,7 @@ test('campaign: skips no-consent leads, pauses (and places no call) when the age
   assert.equal(creates(), before, 'no call may be placed while the agent is down');
   const camp = one('SELECT * FROM campaigns WHERE id = ?', r.json.campaignId);
   assert.equal(camp.status, 'paused');
-  assert.match(camp.pause_reason, /agent is down/i);
+  assert.match(camp.pause_reason, /agent is unavailable/i);
 
   agentState.healthy = true;
   await c.post(`/api/campaigns/${camp.id}/resume`, {});
@@ -175,7 +176,7 @@ test('campaign respects max concurrency and re-queues no-answers up to max attem
   const leads = [];
   for (const n of ['0161 496 0711', '0161 496 0712', '0161 496 0713']) leads.push((await aiLead(c, n)).leadId);
   const open = { days: [0, 1, 2, 3, 4, 5, 6], start: '00:00', end: '24:00' };
-  const r = await c.post('/api/campaigns', { leadIds: leads, settings: { window: open, gapSeconds: 0, maxConcurrent: 2, maxAttempts: 2, retryDelayMinutes: 0 } });
+  const r = await c.post('/api/campaigns', { leadIds: leads, settings: { window: open, gapSeconds: 0, maxConcurrent: 2, maxAttempts: 2, retryDelayMinutes: 10 }, confirm: true });
   const id = r.json.campaignId;
   const before = creates();
   for (let i = 0; i < 4; i++) await campaignTick();

@@ -1,6 +1,8 @@
-Business Name,Owner,Phone Number,Email,Website,Town,Category,Google Rating,Reviews,Preview,Notes
-Northern Quarter Plumbing,Dave Hughes,0161 496 0123,dave@nqplumbing.example,,Manchester,Plumber,4.8,57,https://preview.kanyou.ai/nq-plumbing,Facebook page only
-Salford Spark Electrical,Priya Shah,+44 161 496 0456,,salfordspark.example,Salford,Electrician,4.6,31,https://preview.kanyou.ai/salford-spark,
-Didsbury Roof Repairs,Tom O'Neill,(0161) 496-0789,tom@didsburyroofs.example,,Manchester,Roofer,4.9,112,https://preview.kanyou.ai/didsbury-roofs,Asked to call after 2pm
-Leeds Locksmith 24/7,Hannah Clarke,1134960321,,,Leeds,Locksmith,4.7,88,https://preview.kanyou.ai/leeds-locksmith,Number missing leading 0 (Excel)
-Camden Clean Co,Marcus Bell,07700 900654,marcus@camdenclean.example,camdenclean.example,London,Cleaner,4.5,24,https://preview.kanyou.ai/camden-clean,Fictional mobile range - shows as Invalid
+Business,Contact,Phone,Email,Website,City,Category,Notes
+Example Plumbing Ltd,Alex Morgan,0113 496 0501,alex@plumbing.example,https://plumbing.example,Leeds,Plumber,Synthetic example row
+Example Dental Care,Sam Patel,+44 117 496 0502,,https://dental.example,Bristol,Dentist,Number with country code
+Example Bakery,Jo Rivera,(0161) 496-0503,jo@bakery.example,,Manchester,Bakery,Brackets and dashes are fine
+Example Lettings,Chris Lee,1134960504,,,Leeds,Letting agent,Leading 0 lost by Excel: still recognised
+Example Joinery,Pat Kim,020 7946 0505,pat@joinery.example,https://joinery.example,London,Joiner,
+Example Cafe,Robin Shah,12345,,,York,Cafe,Invalid number: imported but cannot be called
+Example Plumbing Ltd,Alex Morgan,0113 496 0501,,,Leeds,Plumber,Duplicate of row 2: skipped

@@ -3,8 +3,9 @@ import {
   html, icon, badge, OUTCOMES, outcomeTag, openModal, toast, toastError, debounce, fillTemplate, $, int,
 } from '../ui.js';
 import { phone, subscribe, placeCall, hangup, toggleMute, sendDigits, isLive, markAnswered, resetEnded, initPhone } from '../phone.js';
-import { UK, MY, fmtTime, fmtDateTime, duration, ukCallingWarning, toLocalInput, zonedToUtc } from '../time.js';
+import { UK, MY, tzLabel, fmtTime, fmtDateTime, duration, ukCallingWarning, toLocalInput, zonedToUtc } from '../time.js';
 import { openLead, smsComposer } from '../lead.js';
+import { session } from '../app.js';
 
 const store = {
   get(k, d) { try { return JSON.parse(localStorage.getItem(`kd-dialer-${k}`)) ?? d; } catch { return d; } },
@@ -34,10 +35,11 @@ export async function render(root, ctx) {
   if (s.listId && !lists.some((l) => l.id === s.listId)) s.listId = lists[0]?.id || null;
 
   if (!lists.length) {
-    root.innerHTML = html`<div class="page"><div class="card empty"><h3>No leads to call yet</h3><p>Upload a list first.</p><a class="btn primary" href="#/lists">${icon('upload')}Upload leads</a></div></div>`;
+    root.innerHTML = html`<div class="page"><div class="card empty"><h3>No contacts to call yet</h3><p>Import a contact list first.</p><a class="btn primary" href="#/lists">${icon('upload')}Import contacts</a></div></div>`;
     return;
   }
-  initPhone();
+  // Demo mode has no real Twilio account, so the browser phone can't register.
+  if (!session.demo) initPhone();
 
   // ── Data ─────────────────────────────────────────────
   async function loadQueue() {
@@ -149,9 +151,9 @@ export async function render(root, ctx) {
       d.setUTCMinutes(0);
       openModal({
         title: 'Call back later',
-        sub: 'Pick the time in UK time. Your Malaysia time is shown underneath.',
+        sub: `Pick the time in the contact's time zone (${tzLabel(UK)}). Your own time is shown underneath.`,
         body: html`<div class="stack">
-          <label class="field">UK date & time<input type="datetime-local" id="cb" value="${toLocalInput(d, UK)}"></label>
+          <label class="field">Date & time (${tzLabel(UK)})<input type="datetime-local" id="cb" value="${toLocalInput(d, UK)}"></label>
           <div class="row wrap" id="quick">${[['In 1 hour', 1], ['In 3 hours', 3], ['Tomorrow 10:00', 't10'], ['Tomorrow 14:00', 't14']].map(([l, v]) => html`<button class="chip" data-q="${v}">${l}</button>`)}</div>
           <div class="notice info" id="my">${icon('clock')}<span></span></div></div>`,
         foot: html`<button class="btn" data-close>Cancel</button><button class="btn primary" id="ok">Save call-back</button>`,
@@ -159,7 +161,7 @@ export async function render(root, ctx) {
           const input = $('#cb', el);
           const show = () => {
             const utc = zonedToUtc(input.value, UK);
-            $('#my span', el).innerHTML = utc ? html`That's <b>${fmtDateTime(utc, MY)}</b> in Malaysia.` : 'Pick a time';
+            $('#my span', el).innerHTML = utc ? html`That's <b>${fmtDateTime(utc, MY)}</b> your time (${tzLabel(MY)}).` : 'Pick a time';
           };
           show(); input.oninput = show;
           $('#quick', el).onclick = (e) => {
@@ -182,7 +184,7 @@ export async function render(root, ctx) {
   // ── Rendering ────────────────────────────────────────
   function clocks() {
     const warn = ukCallingWarning(s.settings.calling_window);
-    return html`<span class="clock">UK <b>${fmtTime(new Date(), UK)}</b></span><span class="clock">Malaysia <b>${fmtTime(new Date(), MY)}</b></span>
+    return html`<span class="clock">${tzLabel(UK)} <b>${fmtTime(new Date(), UK)}</b></span>${MY !== UK ? html`<span class="clock">${tzLabel(MY)} <b>${fmtTime(new Date(), MY)}</b></span>` : ''}
       ${warn ? html`<span class="badge needs_tps" title="Calls outside the window are blocked unless you override">${warn}</span>` : html`<span class="badge ready">Good time to call</span>`}`;
   }
 
@@ -269,7 +271,7 @@ export async function render(root, ctx) {
     const live = isLive() && phone.callId === s.callId;
     const offline = !live && ['offline', 'error'].includes(phone.status);
     const st = live ? phone.status : s.callId ? 'ended' : offline ? 'offline' : 'idle';
-    const statusLabel = { idle: 'Ready', offline: 'Phone offline', connecting: 'Connecting', ringing: 'Ringing', 'in-progress': 'In progress', ended: 'Call ended' }[st] || st;
+    const statusLabel = session.demo ? 'Browser phone unavailable in demo' : { idle: 'Ready', offline: 'Phone offline', connecting: 'Connecting', ringing: 'Ringing', 'in-progress': 'In progress', ended: 'Call ended' }[st] || st;
     const timer = live && phone.startedAt ? duration((Date.now() - phone.startedAt) / 1000) : '0:00';
     const reminder = s.settings.recording_notice === 'reminder' && live && phone.status === 'in-progress';
     el.innerHTML = html`
@@ -280,7 +282,7 @@ export async function render(root, ctx) {
       </div>
       ${reminder ? html`<div style="padding:0 18px 12px"><div class="notice info">${icon('info')}<span>Say: "${s.settings.recording_notice_text}"</span></div></div>` : ''}
       <div class="call-btns">
-        ${live
+        ${session.demo ? html`<a class="btn primary lg" href="#/agent?test=1">${icon('bot')}Simulate an AI call</a>` : live
           ? html`<button class="btn danger lg" id="hang">${icon('phoneOff')}Hang up <kbd class="muted" style="font-size:11px;opacity:.7">Esc</kbd></button>`
           : html`<button class="btn primary lg" id="call" ${lead ? '' : 'disabled'}>${icon('phone')}Call ${lead ? lead.phone_national || '' : ''}</button>`}
       </div>

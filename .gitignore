@@ -13,3 +13,4 @@ caddy_config/
 *.log
 .DS_Store
 .playwright-mcp/
+/release/*.zip

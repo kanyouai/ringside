@@ -38,7 +38,7 @@ export function sessionMiddleware() {
     console.warn('[auth] SESSION_SECRET is weak or missing — fine for local testing only.');
   }
   return session({
-    name: 'kd.sid',
+    name: config.localDemo ? 'kd.demo' : 'kd.sid',
     secret: config.sessionSecret || 'dev-only-insecure-secret',
     store: new SqliteStore(),
     resave: false,

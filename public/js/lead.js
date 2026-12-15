@@ -87,7 +87,7 @@ export async function openLead(id, { onChange } = {}) {
         case 'call': modal.close(); navigate(`#/dialer?list=${l.list_id}&lead=${l.id}`); return;
         case 'ai': {
           const r = await post('/calls/ai', { leadId: l.id });
-          toast(`AI call started (#${r.callId})`); modal.close(); navigate('#/ai'); return;
+          toast(`AI call started (#${r.callId})`); modal.close(); navigate('#/campaigns'); return;
         }
         case 'sms': smsComposer(l); return;
         case 'dnc':

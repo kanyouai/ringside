@@ -1,4 +1,4 @@
-# Kanyou Dialer for a VPS that already runs Coolify (its Traefik owns ports 80/443).
+# Ringside for a VPS that already runs Coolify (its Traefik owns ports 80/443).
 # No Caddy: the app and agent join Coolify's "coolify" network and Traefik routes
 # APP_DOMAIN / AGENT_DOMAIN to them with automatic Let's Encrypt certificates.
 #
@@ -39,7 +39,9 @@ services:
       AGENT_PORT: 8080
       DIALER_URL: http://kanyou-app:3000
     networks: [kanyou, coolify]
-    depends_on: [kanyou-app]
+    depends_on:
+      kanyou-app:
+        condition: service_healthy
     labels:
       - traefik.enable=true
       - traefik.docker.network=coolify

@@ -31,7 +31,7 @@ export async function render(root, ctx) {
         <div class="row wrap">
           <a class="btn" href="/api/lists/${l.id}/export.csv" data-allow-default="1">${icon('download')}Export</a>
           <button class="btn" id="more">${icon('more')}Manage</button>
-          <a class="btn" href="#/ai?list=${l.id}">${icon('bot')}AI calls</a>
+          <a class="btn" href="#/campaigns">${icon('bot')}AI campaign</a>
           <a class="btn primary" href="#/dialer?list=${l.id}">${icon('phone')}Open dialer</a>
         </div>
       </div>

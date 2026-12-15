@@ -1,0 +1,8 @@
+Business,Contact,Phone,Email,Website,City,Category,Notes
+Example Plumbing Ltd,Alex Morgan,0113 496 0501,alex@plumbing.example,https://plumbing.example,Leeds,Plumber,Synthetic example row
+Example Dental Care,Sam Patel,+44 117 496 0502,,https://dental.example,Bristol,Dentist,Number with country code
+Example Bakery,Jo Rivera,(0161) 496-0503,jo@bakery.example,,Manchester,Bakery,Brackets and dashes are fine
+Example Lettings,Chris Lee,1134960504,,,Leeds,Letting agent,Leading 0 lost by Excel: still recognised
+Example Joinery,Pat Kim,020 7946 0505,pat@joinery.example,https://joinery.example,London,Joiner,
+Example Cafe,Robin Shah,12345,,,York,Cafe,Invalid number: imported but cannot be called
+Example Plumbing Ltd,Alex Morgan,0113 496 0501,,,Leeds,Plumber,Duplicate of row 2: skipped

@@ -1,11 +1,12 @@
-// Signed client for the Kanyou Dialer agent API (see AGENT_API.md).
+// Signed client for the Ringside agent API (see AGENT_API.md).
 import crypto from 'node:crypto';
 import { config, setRemoteConfig } from './config.js';
 
 export function sign(method, path, body) {
   const ts = Math.floor(Date.now() / 1000);
-  const signature = crypto.createHmac('sha256', config.sharedSecret).update(`${ts}.${method}.${path}.${body}`).digest('hex');
-  return { 'X-Kanyou-Timestamp': String(ts), 'X-Kanyou-Signature': signature };
+  const nonce = crypto.randomBytes(12).toString('hex'); // makes every request unique, so replays are rejected
+  const signature = crypto.createHmac('sha256', config.sharedSecret).update(`${ts}.${nonce}.${method}.${path}.${body}`).digest('hex');
+  return { 'X-Kanyou-Timestamp': String(ts), 'X-Kanyou-Nonce': nonce, 'X-Kanyou-Signature': signature };
 }
 
 async function call(method, path, payload) {
@@ -27,7 +28,9 @@ export const dialer = {
   event: (callId, type, extra = {}) => call('POST', '/api/agent/event', { callId, type, ...extra }).catch((e) => console.warn(`[dialer] event failed: ${e.message}`)),
   result: (payload) => call('POST', '/api/agent/result', payload),
   sendSms: (callId) => call('POST', '/api/agent/actions/send-sms', { callId }),
+  doNotCall: (callId) => call('POST', '/api/agent/actions/do-not-call', { callId }),
   transfer: (callId) => call('POST', '/api/agent/actions/transfer', { callId }),
+  lookup: (callId, name, args) => call('POST', '/api/agent/actions/mcp', { callId, name, args }),
   hangup: (callId) => call('POST', '/api/agent/actions/hangup', { callId }),
 };
 

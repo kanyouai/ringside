@@ -9,6 +9,7 @@ import { FIELDS, parseFile, detectMapping, buildLeads } from '../lib/importer.js
 import { normalisePhone } from '../lib/phone.js';
 import { decorate, listProgress, queueLookups, recheckList } from '../leads.js';
 import { interpretScreenedRows } from '../tps/index.js';
+import { isDnc } from '../compliance.js';
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
@@ -93,21 +94,44 @@ router.post('/import/preview', upload.single('file'), (req, res) => {
   });
 });
 
-// ── Import: step 2, confirm mapping + create the list ──────────────────
-router.post('/import/commit', (req, res) => {
-  const { uploadId, mapping, name, defaultCountry = 'GB', paidChecks = false } = req.body || {};
+/** Shared by check + commit: validate the mapping and build contacts without saving. */
+function prepareImport(req) {
+  const { uploadId, mapping, defaultCountry = 'GB' } = req.body || {};
   const p = pending.get(uploadId);
-  if (!p || p.userId !== req.user.id) return res.status(410).json({ error: 'Upload expired. Please upload the file again.' });
+  if (!p || p.userId !== req.user.id) return { status: 410, error: 'Upload expired. Please upload the file again.' };
   if (mapping?.phone === undefined || mapping.phone === null || mapping.phone === '') {
-    return res.status(400).json({ error: 'Choose which column holds the phone number.' });
+    return { status: 400, error: 'Choose which column holds the phone number.' };
   }
+  const country = String(defaultCountry || '').toUpperCase();
+  if (!/^[A-Z]{2}$/.test(country)) return { status: 400, error: 'Choose the country for numbers that have no country code.' };
   const cleanMapping = {};
   for (const { key } of FIELDS) {
     const v = mapping[key];
     if (v !== undefined && v !== null && v !== '' && Number(v) >= 0 && Number(v) < p.headers.length) cleanMapping[key] = Number(v);
   }
   const existingPhones = new Set(all('SELECT phone_e164 FROM leads WHERE phone_e164 IS NOT NULL').map((r) => r.phone_e164));
-  const { leads, stats } = buildLeads(p.headers, p.rows, cleanMapping, { defaultCountry, existingPhones });
+  const built = buildLeads(p.headers, p.rows, cleanMapping, { defaultCountry: country, existingPhones, rowNumbers: p.rowNumbers });
+  // Numbers already on the Do-not-call list are imported, but flagged so nobody is surprised.
+  const dnc = built.leads.filter((l) => l.phone_e164 && isDnc(l.phone_e164)).length;
+  return { p, country, ...built, stats: { ...built.stats, onDnc: dnc } };
+}
+
+// ── Import: step 2, check (nothing is saved) ───────────────────────────
+router.post('/import/check', (req, res) => {
+  const out = prepareImport(req);
+  if (out.error) return res.status(out.status).json({ error: out.error });
+  res.json({
+    stats: out.stats, issues: out.issues.slice(0, 200), moreIssues: Math.max(0, out.issues.length - 200),
+    sample: out.leads.slice(0, 5).map((l) => ({ business: l.business, contact_name: l.contact_name, phone: l.phone_e164 || l.phone_raw, valid: Boolean(l.phone_e164) })),
+  });
+});
+
+// ── Import: step 3, confirm mapping + create the list ──────────────────
+router.post('/import/commit', (req, res) => {
+  const { uploadId, name, paidChecks = false } = req.body || {};
+  const out = prepareImport(req);
+  if (out.error) return res.status(out.status).json({ error: out.error });
+  const { p, leads, stats, country: defaultCountry } = out;
 
   let listId;
   const ids = [];

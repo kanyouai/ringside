@@ -6,23 +6,26 @@ import { relative } from '../time.js';
 let showArchived = false;
 
 export async function render(root, ctx) {
+  if (ctx.query.import) showArchived = false;
   const draw = async () => {
     const lists = await get(`/lists${showArchived ? '?archived=1' : ''}`);
     root.innerHTML = html`<div class="page">
       <div class="page-head">
-        <div><h1>Leads</h1><p class="sub">Each upload becomes a list. Numbers are checked automatically.</p></div>
-        <div class="row">
+        <div><h1>Contacts</h1><p class="sub">Each upload becomes a list. Numbers are checked automatically.</p></div>
+        <div class="row wrap">
           <label class="switch small"><input type="checkbox" id="arch" ${showArchived ? 'checked' : ''}>Show archived</label>
-          <button class="btn primary" id="upload-btn">${icon('upload')}Upload leads</button>
+          <a class="btn" href="/example-contacts.csv" download>${icon('download')}Example CSV</a>
+          <button class="btn primary" id="upload-btn">${icon('upload')}Import contacts</button>
         </div>
       </div>
       ${!showArchived ? html`<label class="dropzone" id="drop" style="display:block;margin-bottom:20px">
         <input type="file" id="file" accept=".csv,.xlsx,.xls" hidden>
         ${icon('upload')}<h3>Drop a CSV or Excel file here</h3>
-        <p class="muted">or click to choose · .csv, .xlsx, .xls · columns are detected automatically</p></label>` : ''}
+        <p class="muted">or click to choose · .csv, .xlsx or .xls, up to 20 MB · one row per contact with a phone column</p>
+        <p class="muted small">You will check the columns and see every problem row before anything is saved. Importing a number does not record consent to be called.</p></label>` : ''}
       ${lists.length ? html`<div class="list-cards">${lists.map(card)}</div>`
         : html`<div class="card empty"><h3>${showArchived ? 'No archived lists' : 'No lists yet'}</h3>
-          <p>${showArchived ? '' : 'Upload your first file of leads to get started. Try sample_leads.csv from the project folder.'}</p></div>`}
+          <p>${showArchived ? '' : 'Import your first file of contacts. Not sure of the format? Download the example CSV above.'}</p></div>`}
     </div>`;
     $('#arch', root).onchange = (e) => { showArchived = e.target.checked; draw(); };
     const fileInput = $('#file', root);
@@ -83,30 +86,55 @@ async function startImport(file) {
   };
 
   openModal({
-    title: 'Import leads',
-    sub: `${p.filename} · ${int(p.rowCount)} rows. Check the columns, then import.`,
+    title: 'Import contacts',
+    sub: `${p.filename} · ${int(p.rowCount)} rows. Match the columns, check the rows, then import.`,
     size: 'lg',
     body: html`<div class="stack">
       <div class="form-grid">
         <label class="field">List name<input id="imp-name" value="${p.suggestedName}" maxlength="120"></label>
-        <label class="field">Country for numbers without +code
-          <select id="imp-country">${COUNTRIES.map(([c, n]) => html`<option value="${c}" ${c === p.defaultCountry ? 'selected' : ''}>${n}</option>`)}</select></label>
+        <label class="field">Country for numbers without a country code<span class="hint">Numbers that start with + or 00 keep their own country.</span>
+          <select id="imp-country" required><option value="">Choose a country…</option>${COUNTRIES.map(([c, n]) => html`<option value="${c}">${n} (${c})</option>`)}</select></label>
       </div>
       <div><div class="section-title">Columns</div><div class="mapping">${p.fields.map(fieldSelect)}</div></div>
-      <div><div class="section-title">Preview · first ${p.preview.length} rows</div><div id="imp-preview">${previewTable()}</div></div>
+      <div><div class="section-title">File preview · first ${p.preview.length} rows</div><div id="imp-preview">${previewTable()}</div></div>
+      <div id="imp-check" aria-live="polite"></div>
       <div class="card card-pad" style="box-shadow:none">
         <label class="switch"><input type="checkbox" id="imp-paid"><span><b>Paid line checks</b> — line type (mobile / landline / VoIP) and whether the line is active</span></label>
         <p class="muted small" id="imp-cost" style="margin:6px 0 0 43px">Off. Free checks still run: format check + Twilio Lookup basic.</p>
       </div>
     </div>`,
-    foot: html`<button class="btn" data-close>Cancel</button><button class="btn primary" id="imp-go">${icon('upload')}Import ${int(p.rowCount)} rows</button>`,
+    foot: html`<button class="btn" data-close>Cancel</button><button class="btn" id="imp-checkbtn">${icon('search')}Check rows</button><button class="btn primary" id="imp-go" disabled>${icon('upload')}Import</button>`,
     onMount: (el, close) => {
+      // Any change to the mapping or country means the rows must be checked again.
+      const invalidate = () => { $('#imp-go', el).disabled = true; $('#imp-check', el).innerHTML = ''; };
       el.querySelectorAll('[data-field]').forEach((s) => {
         s.onchange = () => {
           mapping[s.dataset.field] = s.value === '' ? '' : Number(s.value);
           $('#imp-preview', el).innerHTML = previewTable();
+          invalidate();
         };
       });
+      $('#imp-country', el).onchange = invalidate;
+      $('#imp-checkbtn', el).onclick = async () => {
+        const out = $('#imp-check', el);
+        if (mapping.phone === '' || mapping.phone === undefined) { out.innerHTML = html`<div class="notice danger" role="alert">${icon('alert')}<span>Choose the column that holds the phone number.</span></div>`; return; }
+        if (!$('#imp-country', el).value) { out.innerHTML = html`<div class="notice danger" role="alert">${icon('alert')}<span>Choose the country for numbers without a country code.</span></div>`; $('#imp-country', el).focus(); return; }
+        out.innerHTML = html`<p class="muted">Checking ${int(p.rowCount)} rows…</p>`;
+        try {
+          const r = await post('/import/check', { uploadId: p.uploadId, mapping, defaultCountry: $('#imp-country', el).value });
+          const s = r.stats;
+          out.innerHTML = html`<div class="section-title">Check result · nothing saved yet</div>
+            <div class="notice ${s.invalid || s.duplicates ? 'warn' : 'ok'}">${icon(s.invalid || s.duplicates ? 'alert' : 'check')}<span>
+              <b>${int(s.imported)}</b> contact${s.imported === 1 ? '' : 's'} will be imported${s.invalid ? html`, of which <b>${int(s.invalid)}</b> ${s.invalid === 1 ? 'has a number' : 'have numbers'} that cannot be called` : ''}.
+              ${s.duplicates ? html`<b>${int(s.duplicates)}</b> duplicate${s.duplicates === 1 ? '' : 's'} will be skipped.` : ''}
+              ${s.onDnc ? html`<b>${int(s.onDnc)}</b> ${s.onDnc === 1 ? 'is' : 'are'} already on your Do-not-call list and will stay blocked.` : ''}</span></div>
+            ${r.issues.length ? html`<div class="table-wrap" style="max-height:220px;margin-top:8px"><table class="table"><thead><tr><th>Row</th><th>Problem</th></tr></thead>
+              <tbody>${r.issues.map((i) => html`<tr><td class="tnum">${i.row}</td><td class="small">${i.message}</td></tr>`)}</tbody></table></div>
+              ${r.moreIssues ? html`<p class="muted small">…and ${int(r.moreIssues)} more.</p>` : ''}` : ''}`;
+          $('#imp-go', el).disabled = !s.imported;
+          $('#imp-go', el).innerHTML = html`${icon('upload')}Import ${int(s.imported)} contacts`;
+        } catch (err) { out.innerHTML = html`<div class="notice danger" role="alert">${icon('alert')}<span>${err.message}</span></div>`; }
+      };
       $('#imp-paid', el).onchange = (e) => {
         $('#imp-cost', el).innerHTML = e.target.checked
           ? html`<span style="color:var(--warn)">Billed by Twilio per number: about <b>$${(p.rowCount * perLookup).toFixed(2)}</b> for ${int(p.rowCount)} numbers ($${perLookup.toFixed(3)} each).</span>`

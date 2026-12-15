@@ -1,42 +1,74 @@
 import express from 'express';
-import { all } from '../db.js';
+import { all, one } from '../db.js';
 import { config } from '../config.js';
+import { getSetting } from '../settings.js';
+import { publicCall, REVIEW } from '../calls.js';
+import { campaignView } from '../campaigns.js';
 import { periodStart, zonedParts, zonedToUtc } from '../lib/time.js';
 import { decorate } from '../leads.js';
 
 const router = express.Router();
 
-function stats(fromIso) {
-  const calls = all("SELECT * FROM calls WHERE created_at >= ? AND status != 'prepared' AND is_test = 0", fromIso);
-  const out = calls.filter((c) => c.direction === 'outbound');
-  const connected = out.filter((c) => c.answered_at && !String(c.answered_by || '').startsWith('machine'));
-  const minutes = calls.reduce((s, c) => s + Math.ceil((c.duration_sec || 0) / 60), 0);
-  return {
-    dials: out.length,
-    connected: connected.length,
-    conversations: calls.filter((c) => (c.duration_sec || 0) >= 30).length,
-    interested: calls.filter((c) => c.outcome === 'interested' || c.outcome === 'meeting_booked').length,
-    meetings: calls.filter((c) => c.outcome === 'meeting_booked').length,
-    ai: out.filter((c) => c.mode === 'ai').length,
-    human: out.filter((c) => c.mode === 'human').length,
-    inbound: calls.filter((c) => c.direction === 'inbound').length,
-    minutes,
-    cost: Math.round(calls.reduce((s, c) => s + (c.cost_estimate || 0), 0) * 100) / 100,
-  };
+export function stats(fromIso) {
+  const counts = one(`SELECT
+    COUNT(*) FILTER (WHERE direction = 'outbound') AS dials,
+    COUNT(*) FILTER (WHERE direction = 'outbound' AND answered_at IS NOT NULL AND COALESCE(answered_by,'') NOT LIKE 'machine%') AS connected,
+    COUNT(*) FILTER (WHERE duration_sec >= 30) AS conversations,
+    COUNT(*) FILTER (WHERE outcome IN ('interested','meeting_booked','meeting_requested')) AS interested,
+    COUNT(*) FILTER (WHERE outcome = 'meeting_booked') AS meetings,
+    COUNT(*) FILTER (WHERE outcome = 'meeting_requested') AS meetingsRequested,
+    COUNT(*) FILTER (WHERE outcome_source = 'ai') AS aiInferred,
+    COUNT(*) FILTER (WHERE direction = 'outbound' AND mode = 'ai') AS ai,
+    COUNT(*) FILTER (WHERE direction = 'outbound' AND mode = 'human') AS human,
+    COUNT(*) FILTER (WHERE direction = 'inbound') AS inbound,
+    COALESCE(SUM(CAST((duration_sec + 59) / 60 AS INTEGER)),0) AS minutes,
+    ROUND(COALESCE(SUM(cost_estimate),0),2) AS cost
+    FROM calls WHERE created_at >= ? AND status != 'prepared' AND is_test = 0`, fromIso);
+  return counts;
+}
+
+// Calendar days use the contact time zone, including 23/25-hour days.
+function activity(days, tz) {
+  const { year, month, day } = zonedParts(new Date(), tz);
+  const date = offset => new Date(Date.UTC(year, month - 1, day + offset));
+  const dateKey = d => d.toISOString().slice(0, 10);
+  const since = zonedToUtc(dateKey(date(1 - days)) + 'T00:00', tz).toISOString();
+  const bins = Array.from({ length: days === 1 ? 12 : days }, (_, i) => ({
+    label: days === 1 ? (i * 2) + ':00' : date(i + 1 - days).toLocaleDateString('en-GB', {
+      timeZone: 'UTC', ...(days === 7 ? { weekday: 'short' } : { day: 'numeric', month: 'short' }),
+    }),
+    dials: 0, connected: 0,
+  }));
+  const outcomes = { Interested: 0, 'Call back': 0, Voicemail: 0, 'No answer': 0, Other: 0 };
+  const rows = all("SELECT created_at, answered_at, answered_by, outcome FROM calls WHERE direction = 'outbound' AND is_test = 0 AND status != 'prepared' AND created_at >= ?", since);
+  for (const c of rows) {
+    const p = zonedParts(new Date(c.created_at), tz);
+    const index = days === 1 ? Math.floor(p.hour / 2) : (Date.UTC(p.year, p.month - 1, p.day) - date(1 - days)) / 86400000;
+    const bin = bins[index];
+    if (!bin) continue;
+    bin.dials++;
+    if (c.answered_at && !String(c.answered_by || '').startsWith('machine')) bin.connected++;
+    const category = ['interested', 'meeting_booked', 'meeting_requested'].includes(c.outcome) ? 'Interested'
+      : c.outcome === 'callback' ? 'Call back' : c.outcome === 'voicemail' ? 'Voicemail' : c.outcome === 'no_answer' ? 'No answer' : 'Other';
+    outcomes[category]++;
+  }
+  return { ...stats(since), bins, outcomes };
 }
 
 router.get('/dashboard', (req, res) => {
   const tz = config.defaultTimezone;
   const periods = {
-    today: stats(periodStart('day', tz)),
+    today: activity(1, tz),
+    last7: activity(7, tz),
+    last30: activity(30, tz),
     week: stats(periodStart('week', tz)),
     month: stats(periodStart('month', tz)),
   };
 
   // Call-backs due by the end of today (UK), including overdue ones.
   const p = zonedParts(new Date(), tz);
-  const pad = (n) => String(n).padStart(2, '0');
-  const endOfToday = new Date(zonedToUtc(`${p.year}-${pad(p.month)}-${pad(p.day)}T00:00`, tz).getTime() + 86400_000).toISOString();
+  const tomorrow = new Date(Date.UTC(p.year, p.month - 1, p.day + 1)).toISOString().slice(0, 10);
+  const endOfToday = zonedToUtc(tomorrow + 'T00:00', tz).toISOString();
   const callbacks = all(`SELECT l.*, li.name AS list_name FROM leads l JOIN lists li ON li.id = l.list_id
     WHERE l.status = 'callback' AND l.next_callback_at IS NOT NULL AND l.next_callback_at < ? ORDER BY l.next_callback_at LIMIT 50`, endOfToday)
     .map((l) => ({ ...decorate(l), list_name: l.list_name }));
@@ -58,7 +90,22 @@ router.get('/dashboard', (req, res) => {
   }
   const bestHours = hours.filter((h) => h.hour >= 8 && h.hour <= 20).map((h) => ({ ...h, rate: h.dials ? h.connected / h.dials : 0 }));
 
-  res.json({ periods, callbacks, missed, bestHours, timezones: { uk: tz, mine: config.myTimezone } });
+  // Problems that need a person.
+  const attention = [];
+  if (getSetting('ai_calls_stopped')) attention.push({ level: 'danger', text: 'AI calling is stopped for the whole app.', href: '#/campaigns', action: 'Open Campaigns' });
+  const review = one(`SELECT COUNT(*) AS n FROM calls WHERE status = ?`, REVIEW).n;
+  if (review) attention.push({ level: 'warn', text: `${review} call${review === 1 ? '' : 's'} need review: Twilio did not confirm whether ${review === 1 ? 'it was' : 'they were'} placed. Check before calling again.`, href: '#/calls?status=needs_review', action: 'Review' });
+  for (const c of all("SELECT id, name, pause_reason FROM campaigns WHERE status = 'paused' AND pause_reason IS NOT NULL ORDER BY id DESC LIMIT 5")) {
+    attention.push({ level: 'warn', text: `Campaign "${c.name}" paused: ${c.pause_reason}`, href: '#/campaigns', action: 'Open' });
+  }
+  const failedJobs = one("SELECT COUNT(*) AS n FROM jobs WHERE status = 'failed' AND type = 'recording' AND updated_at >= ?", new Date(Date.now() - 7 * 86400_000).toISOString()).n;
+  if (failedJobs) attention.push({ level: 'warn', text: `${failedJobs} recording download${failedJobs === 1 ? '' : 's'} failed this week. See the server log.`, href: '#/calls', action: 'Calls' });
+
+  const recentCalls = all(`SELECT c.*, l.business, l.contact_name FROM calls c LEFT JOIN leads l ON l.id = c.lead_id
+    WHERE c.status != 'prepared' ORDER BY c.id DESC LIMIT 8`).map(publicCall);
+  const campaigns = all("SELECT * FROM campaigns WHERE status IN ('running','paused') ORDER BY id DESC LIMIT 5").map(campaignView);
+
+  res.json({ currency: getSetting('currency'), periods, callbacks, missed: missed.map(publicCall), bestHours, attention, recent: recentCalls, campaigns, timezones: { uk: tz, mine: config.myTimezone } });
 });
 
 export default router;

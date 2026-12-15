@@ -5,10 +5,11 @@ import { config } from '../config.js';
 import { getSetting, callerId } from '../settings.js';
 import { validateTwilio, VoiceResponse, twiml, publicUrl, identityFor } from '../twilio.js';
 import { connectToAgent, agentHealth } from '../agentLink.js';
+import { agentSnapshot, snapshotFor } from '../agentProfile.js';
 import { inWindow } from '../lib/time.js';
 import { enqueue } from '../jobs.js';
 import {
-  claimPreparedCall, applyTwilioStatus, getCall, emitCall, onlineUsers, applyOutcome, fillTemplate, addDnc,
+  claimPreparedCall, applyTwilioStatus, getCall, emitCall, onlineUsers, applyOutcome, fillTemplate, addDnc, ENDED,
 } from '../calls.js';
 
 const router = express.Router();
@@ -38,7 +39,7 @@ router.post('/voice', (req, res) => {
   }
   const notice = getSetting('recording_notice');
   const dial = r.dial({
-    callerId: callerId(), answerOnBridge: true, timeout: 25,
+    callerId: callerId(), answerOnBridge: true, timeout: 25, timeLimit: 2 * 3600,
     action: publicUrl(`/twilio/dial-done?callId=${call.id}`), method: 'POST',
     ...recordingAttrs(),
   });
@@ -100,7 +101,11 @@ router.post('/ai-voice', (req, res) => {
   const call = getCall(Number(req.query.callId));
   if (!call) { r.hangup(); return twiml(res, r); }
   const answeredBy = req.body.AnsweredBy || '';
-  update('calls', call.id, { answered_by: answeredBy || null, answered_at: call.answered_at || now(), status: 'in-progress' });
+  update('calls', call.id, {
+    answered_by: answeredBy || null, answered_at: call.answered_at || now(),
+    ...(ENDED.includes(call.status) ? {} : { status: 'in-progress' }),
+    ...(!call.twilio_call_sid && req.body.CallSid ? { twilio_call_sid: req.body.CallSid } : {}),
+  });
   emitCall(call.id);
 
   const isMachine = answeredBy.startsWith('machine') || answeredBy === 'fax';
@@ -111,7 +116,7 @@ router.post('/ai-voice', (req, res) => {
   }
   const lead = call.lead_id ? one('SELECT * FROM leads WHERE id = ?', call.lead_id) : testLead(call);
   try {
-    connectToAgent(r, { call, lead, answeredBy, firstMessage: fillTemplate(getSetting('agent_first_message'), lead) });
+    connectToAgent(r, { call, lead, answeredBy, firstMessage: fillTemplate(snapshotFor(call).firstMessage, lead) });
   } catch (e) {
     console.error(`[ai-voice] ${e.message}`);
     say(r, 'Sorry, we are having technical trouble. We will call you back. Goodbye.');
@@ -120,7 +125,7 @@ router.post('/ai-voice', (req, res) => {
   twiml(res, r);
 });
 
-const testLead = (call) => ({ id: '', business: 'Test Business', contact_name: 'Ibrahem', reviews: 42, preview_url: 'https://example.com', phone_e164: call.to_number });
+const testLead = (call) => ({ id: '', business: 'Test call', contact_name: 'there', phone_e164: call.to_number });
 
 // ── Inbound calls to the UK number ─────────────────────────────────────
 function withinMyHours() {
@@ -165,7 +170,7 @@ async function handleInbound(req, res) {
 async function fallbackInbound(r, call, lead, mode) {
   const health = mode === 'browser' || mode === 'voicemail' ? { ok: false } : await agentHealth();
   if (health.ok) {
-    update('calls', call.id, { mode: 'ai' });
+    update('calls', call.id, { mode: 'ai', agent_snapshot_json: JSON.stringify(agentSnapshot()) });
     connectToAgent(r, { call, lead: lead || { id: '', phone_e164: call.from_number }, direction: 'inbound' });
     return;
   }
